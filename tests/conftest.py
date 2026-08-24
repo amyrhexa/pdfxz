@@ -1,22 +1,28 @@
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 import pytest
 
-FAKE_GS_PATH = str(Path(__file__).parent / "fixtures" / "fake_gs.py")
+FAKE_GS_SCRIPT = Path(__file__).parent / "fixtures" / "fake_gs.py"
 
-# A minimal-but-plausible PDF body so signature checks and "file size" math
-# have something realistic to work with.
 VALID_PDF_BYTES = (
     b"%PDF-1.4\n"
     b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
     b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
     b"trailer\n<< /Root 1 0 R >>\n"
     b"%%EOF\n"
-) * 20  # pad it out so "half the size" style fake compression is meaningful
+) * 20
 
 INVALID_PDF_BYTES = b"This is not a real PDF file, just plain text.\n" * 5
+
+
+@pytest.fixture(autouse=True)
+def isolated_pdfxz_config(tmp_path: Path, monkeypatch):
+    """Keep pdfxz config writes inside the test environment."""
+    monkeypatch.setenv("PDFXZ_CONFIG_DIR", str(tmp_path / "pdfxz-config"))
 
 
 @pytest.fixture()
@@ -38,16 +44,30 @@ def make_pdf(tmp_path: Path):
 
 
 @pytest.fixture()
-def mock_gs(monkeypatch):
-    """Point pdfxz's Ghostscript discovery at the fake gs binary.
+def mock_gs(monkeypatch, tmp_path: Path):
+    """Point pdfxz's Ghostscript discovery at a platform-appropriate launcher.
 
-    Also resets FAKE_GS_MODE to 'success' for a clean default per test.
+    This avoids relying on direct execution of fake_gs.py, which is not
+    portable across all platforms and filesystem configurations.
     """
     monkeypatch.setenv("FAKE_GS_MODE", "success")
+
+    if os.name == "nt":
+        shim = tmp_path / "gs.cmd"
+        shim.write_text(f'@echo off\r\n"{sys.executable}" "{FAKE_GS_SCRIPT}" %*\r\n')
+    else:
+        shim = tmp_path / "gs"
+        shim.write_text(
+            f"#!/bin/sh\nexec '{sys.executable}' '{FAKE_GS_SCRIPT}' \"$@\"\n"
+        )
+        shim.chmod(0o755)
+
     monkeypatch.setattr(
-        "pdfxz.compressor.locate_ghostscript", lambda explicit_path=None: FAKE_GS_PATH
+        "pdfxz.compressor.locate_ghostscript",
+        lambda explicit_path=None: str(shim),
     )
-    return FAKE_GS_PATH
+
+    return str(shim)
 
 
 @pytest.fixture()

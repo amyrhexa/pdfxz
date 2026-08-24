@@ -9,8 +9,8 @@ keeps behaviour predictable and testable independent of the Ghostscript
 version installed on a given machine.
 
 The five profiles differ primarily in image downsampling resolution and
-threshold, which is the single biggest lever on output size for
-typical (figure- and scan-heavy) academic PDFs. ``balanced`` intentionally
+threshold, which is the single biggest lever on output size for typical
+(figure- and scan-heavy) academic PDFs. ``balanced`` intentionally
 reproduces the resolution values used by the original reference
 implementation (150/150/300 DPI), so it behaves as a drop-in default.
 """
@@ -89,7 +89,10 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "high": CompressionProfile(
         key="high",
         label="High Quality",
-        description="Good visual quality with moderate compression; suitable for print-quality figures.",
+        description=(
+            "Good visual quality with moderate compression; suitable for "
+            "print-quality figures."
+        ),
         color_image_resolution=200,
         gray_image_resolution=200,
         mono_image_resolution=600,
@@ -107,7 +110,9 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "strong": CompressionProfile(
         key="strong",
         label="Strong Compression",
-        description="Smaller files with a visible, but usually acceptable, quality trade-off.",
+        description=(
+            "Smaller files with a visible, but usually acceptable, quality trade-off."
+        ),
         color_image_resolution=120,
         gray_image_resolution=120,
         mono_image_resolution=200,
@@ -116,7 +121,10 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "maximum-compression": CompressionProfile(
         key="maximum-compression",
         label="Maximum Compression",
-        description="Prioritizes file size above all else; images will show noticeable quality loss.",
+        description=(
+            "Prioritizes file size above all else; images will show noticeable "
+            "quality loss."
+        ),
         color_image_resolution=72,
         gray_image_resolution=72,
         mono_image_resolution=150,

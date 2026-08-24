@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pdfxz"
-version = "0.2.1"
+version = "0.3.0"
 description = "A terminal UI and CLI for compressing PDF files with Ghostscript."
 readme = "README.md"
 requires-python = ">=3.10"

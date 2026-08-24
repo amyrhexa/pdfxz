@@ -2,7 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
-## [0.2.1]
+
+## [0.3.0]
+
+### Added
+- The TUI now persists the selected theme and restores it on the next launch.
+- Theme preference is stored in a small JSON config file:
+  `~/.config/pdfxz/config.json` on Linux/macOS, or `%APPDATA%/pdfxz/config.json`
+  on Windows.
+- Added `PDFXZ_CONFIG_DIR` environment variable support for overriding the
+  config location.
+- Added a filtered directory tree in the file browser that shows only
+  directories and `.pdf` files.
+
+### Changed
+- Improved responsive behavior for small terminals, including 80x24 layouts.
+- The processing screen and directory picker now use scrollable containers.
+- Replaced fixed-width/fixed-height TUI rules with fluid sizing and
+  min/max constraints.
+
+### Fixed
+- Reduced layout clipping in the TUI when the terminal is small.
+- The file browser no longer displays non-PDF files.
+
+
+## [0.2.0]
 
 ### Changed
 - TUI redesigned to be more compact and minimal: smaller fields/buttons, a

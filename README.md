@@ -1,406 +1,285 @@
 # pdfxz
 
-**Simple PDF compression from your terminal.**
+**Safe, fast, and intelligent PDF compression from your terminal.**
 
-`pdfxz` is a small command-line tool for compressing PDF files with [Ghostscript](https://www.ghostscript.com/).
+`pdfxz` is a dual-mode PDF compression tool powered by Ghostscript. It offers a beautiful, keyboard-driven Terminal UI (TUI) for everyday use, and a robust Command-Line Interface (CLI) for scripts, batch processing, and automation.
 
-It gives you two ways to work:
+<p align="center">
+  <img src="image/screenshot.png" alt="pdfxz TUI Screenshot" height="70%">
+  <br>
+  <em>Interactive Terminal UI (TUI)</em>
+</p>
 
-* **Interactive TUI** — easy to use with menus and buttons.
-* **CLI** — great for scripts, batch jobs, and automation.
+---
 
-```text
-┌───────────────────────────────────────────────────────────────┐
-│                         P D F X Z                             │
-│                  PDF Compression Utility                      │
-├───────────────────────────────────────────────────────────────┤
-│ INPUT                                                         │
-│ [ ~/Documents/papers                          ] [ Browse... ] │
-│                                                               │
-│ OUTPUT                                                        │
-│ [ ~/Documents/compressed                      ] [ Browse... ] │
-│                                                               │
-│ QUALITY                                                       │
-│ ▰▰▰▯▯  Balanced                                               │
-│                                                               │
-│                     [ Compress PDFs ]                         │
-└───────────────────────────────────────────────────────────────┘
-```
+## ✨ Features
 
-## Why pdfxz?
+- **Dual-Mode Interface**: Use the interactive TUI for visual workflows or the CLI for headless automation.
+- **Smart & Safe Defaults**: Original files are never touched. Output collisions are automatically resolved. Partial files are cleaned up on failure.
+- **Batch Processing**: Compress a single file or recursively process entire directory trees while preserving folder structures.
+- **Explicit Quality Profiles**: Five carefully tuned compression profiles (from archival to maximum compression) using explicit Ghostscript parameters, ensuring consistent results across different Ghostscript versions.
+- **Parallel Execution**: Speed up large batch jobs using multi-threaded Ghostscript workers (`--jobs`).
+- **Intelligent Validation**: Verifies the `%PDF-` magic header before processing, skipping corrupted or fake PDFs gracefully.
+- **Cross-Platform**: Fully supported on Linux, macOS, and Windows.
 
-* **Easy to use:** run `pdfxz` and use the interactive interface.
-* **Works without the TUI:** use simple commands for scripts and automation.
-* **Compress one file or many:** process a PDF or an entire folder.
-* **Five clear quality levels:** choose how much compression you want.
-* **Safe by default:** your original PDF is never overwritten.
-* **Safe batch processing:** one bad PDF does not stop the other files.
-* **Automatic cleanup:** incomplete output files are removed after failure or cancellation.
-* **Built-in file browser:** use **Browse...** instead of typing long paths.
-* **Clear progress:** see which files finished and how much space was saved.
-* **Linux, macOS, and Windows:** works wherever Python and Ghostscript are available.
+---
 
-## Installation
+## 📦 Installation
 
-### 1. Install pdfxz
+`pdfxz` requires **Python 3.10+** and a working installation of **Ghostscript**.
 
-```bash
-pip install pdfxz
-```
+### 1. Install Ghostscript
 
-To install from a local checkout:
+Ghostscript is the engine that powers the compression. It must be installed on your system first.
 
-```bash
-pip install .
-```
-
-`pdfxz` requires **Python 3.10 or newer**.
-
-### 2. Install Ghostscript
-
-`pdfxz` uses Ghostscript to do the actual PDF compression, so Ghostscript must be installed separately.
-
-#### Ubuntu / Debian
-
-```bash
-sudo apt install ghostscript
-```
-
-#### Fedora
-
-```bash
-sudo dnf install ghostscript
-```
-
-#### Arch Linux
-
-```bash
-sudo pacman -S ghostscript
-```
-
-#### macOS
-
-Using Homebrew:
-
+**macOS (Homebrew):**
 ```bash
 brew install ghostscript
 ```
 
-#### Windows
-
-Download and install Ghostscript from:
-
-https://www.ghostscript.com/releases/gsdnld.html
-
-On Windows, `pdfxz` looks for `gswin64c`, `gswin32c`, or `gs` on `PATH`. You can also set `PDFXZ_GS_PATH` when Ghostscript is installed somewhere else.
-
-Check that Ghostscript works:
-
+**Ubuntu / Debian:**
 ```bash
-gs --version
+sudo apt update && sudo apt install ghostscript
 ```
 
-On Windows, you can use:
-
-```powershell
-gswin64c --version
+**Fedora:**
+```bash
+sudo dnf install ghostscript
 ```
 
-If Ghostscript is missing, `pdfxz` shows a clear error instead of a confusing failure.
+**Arch Linux:**
+```bash
+sudo pacman -S ghostscript
+```
+
+**Windows:**
+Download the official AGPL/GPL installer from [ghostscript.com](https://www.ghostscript.com/releases/gsdnld.html). Ensure the installation directory (e.g., `C:\Program Files\gs\bin`) is added to your system `PATH`.
+
+*Verify installation:*
+```bash
+gs --version      # macOS/Linux
+gswin64c --version # Windows
+```
+
+### 2. Install pdfxz
+
+**From PyPI (Recommended):**
+```bash
+pip install pdfxz
+```
+
+**From Source:**
+```bash
+git clone https://github.com/pythyn/pdfxz.git
+cd pdfxz
+pip install .
+```
 
 ---
 
-## How to Use
+## 🚀 Quick Start
 
 ### Interactive TUI
-
-The easiest way to start:
+Simply run `pdfxz` without any arguments to launch the interactive interface:
 
 ```bash
 pdfxz
 ```
 
-Choose your input PDF or folder, choose an output folder if needed, select a quality level, and press **Compress PDFs**.
+```text
+┌──────────────────────────────────────────────────────────┐
+│                         P D F X Z                        │
+│                  PDF Compression Utility                 │
+├──────────────────────────────────────────────────────────┤
+│ INPUT                                                    │
+│ [ ~/Documents/papers                     ] [ Browse... ] │
+│                                                          │
+│ OUTPUT                                                   │
+│ [ ~/Documents/compressed                 ] [ Browse... ] │
+│                                                          │
+│ QUALITY                                                  │
+│ ▰▰▰▯▯  Balanced                                          │
+│                                                          │
+│                     [ Compress PDFs ]                    │
+└──────────────────────────────────────────────────────────┘
+```
 
-### Browse files and folders
+**TUI Highlights:**
+- Use `Tab` to navigate and `Enter` to select.
+- Built-in directory browser (`Browse...`) eliminates manual path typing.
+- Live progress tracking, ETA, and per-file status reporting.
+- Press `Esc` at any time to safely cancel a running batch.
 
-The TUI includes **Browse...** buttons for both input and output.
-
-You can select:
-
-* a PDF file
-* an input folder
-* an output folder
-
-You do not need to type the complete path yourself.
-
-### v0.2.1: fewer settings, less to worry about
-
-The TUI no longer asks you to manually configure:
-
-* Recursive scanning
-* Create missing directories
-* Overwrite existing files
-
-These are handled automatically:
-
-* folders are always scanned **recursively**
-* missing output folders are created automatically
-* existing output files are **never overwritten**
-* when a filename already exists, pdfxz creates a new unique filename instead
-
-The CLI still provides explicit options for these settings.
-
-### File sizes
-
-The TUI always displays file sizes in **MB** for a consistent view.
-
-### Useful TUI shortcuts
-
-* `Esc` — cancel a running batch
-* `q` — quit
-* `n` — start a new batch from the report screen
-
-Long filenames are shortened on screen. Select a report row to see the full path.
-
----
-
-## CLI
-
-The CLI is useful when you want commands that can be reused in scripts.
-
-### Compress one PDF
+### Command-Line Interface (CLI)
+For scripts and quick tasks, pass the input path directly:
 
 ```bash
+# Compress a single file (creates paper_compressed.pdf)
 pdfxz paper.pdf
+
+# Compress a directory recursively
+pdfxz ~/Documents/papers -o ~/Documents/compressed -r
 ```
 
-Creates:
+---
+
+## 📖 CLI Usage Guide
+
+### Basic Operations
+
+| Goal | Command |
+| :--- | :--- |
+| **Compress one file** | `pdfxz input.pdf` |
+| **Specify output file** | `pdfxz input.pdf -o output.pdf` |
+| **Compress a folder** | `pdfxz ./papers -o ./compressed` |
+| **Recursive folder scan** | `pdfxz ./papers -o ./compressed -r` |
+| **Force create missing dirs** | `pdfxz input.pdf -o ./new/dir/out.pdf -p` |
+
+### Advanced Operations
+
+**Parallel Processing:**
+Speed up large batches by running multiple Ghostscript instances concurrently.
+```bash
+pdfxz ./huge_archive -o ./compressed -r --jobs 4
+```
+
+**Strict Scripting Mode:**
+Prevent the TUI from accidentally launching in automated environments (e.g., cron jobs, CI/CD). If `INPUT` is missing, it will exit with an error instead of opening the UI.
+```bash
+pdfxz --no-tui input.pdf -o output.pdf
+```
+
+**Debugging:**
+Enable verbose logging to troubleshoot Ghostscript errors.
+```bash
+pdfxz input.pdf --debug
+```
+
+### Full CLI Reference
 
 ```text
-paper_compressed.pdf
+usage: pdfxz [INPUT] [OUTPUT] [options]
+
+Positional:
+  INPUT                 A PDF file or a directory containing PDFs.
+  OUTPUT                Output PDF file or directory (optional).
+
+Options:
+  -o, --output PATH     Output PDF file or directory.
+  -p, --parents         Create missing output directories (like mkdir -p).
+  -q, --quality LEVEL   Compression profile (default: balanced).
+  -r, --recursive       Recurse into subdirectories.
+  --overwrite           Allow overwriting an existing output file.
+  --jobs N              Number of parallel Ghostscript jobs (default: 1).
+  --no-tui              Never launch the interactive TUI.
+  --debug               Enable verbose debug logging.
+  --version             Show version and exit.
 ```
-
-### Choose the output file
-
-```bash
-pdfxz input.pdf -o output.pdf
-```
-
-You can also use the positional form:
-
-```bash
-pdfxz input.pdf output.pdf
-```
-
-### Compress a folder
-
-```bash
-pdfxz ~/papers -o ~/compressed
-```
-
-### Choose a quality level
-
-```bash
-pdfxz paper.pdf -q balanced
-```
-
-### Scan subdirectories
-
-```bash
-pdfxz ~/papers -o ~/compressed -q strong -r
-```
-
-### Create missing output directories
-
-```bash
-pdfxz input.pdf -o ~/new/path/output.pdf -p
-```
-
-### Never start the TUI
-
-For scripts and automation:
-
-```bash
-pdfxz input.pdf --no-tui
-```
-
-When `INPUT` is supplied, pdfxz already runs non-interactively. `--no-tui` is useful when you want a script to fail immediately instead of opening the interactive interface by mistake.
 
 ---
 
-## Common CLI Options
+## 🎚️ Compression Profiles
 
-| Option                | What it does                                 |
-| --------------------- | -------------------------------------------- |
-| `-o, --output PATH`   | Set the output PDF or directory              |
-| `-p, --parents`       | Create missing output directories            |
-| `-q, --quality LEVEL` | Choose the compression level                 |
-| `-r, --recursive`     | Scan subdirectories too                      |
-| `--overwrite`         | Allow an existing output file to be replaced |
-| `--no-tui`            | Never launch the interactive interface       |
+`pdfxz` avoids Ghostscript's vague `/screen` or `/ebook` presets. Instead, it uses explicit, version-independent parameters for predictable results.
 
-The available quality values are `maximum`, `high`, `balanced`, `strong`, and `maximum-compression`.
+| Profile | Key | Best For | Image Downsampling |
+| :--- | :--- | :--- | :--- |
+| **Maximum Quality** | `maximum` | Archival, print-ready documents | Minimal (300+ DPI) |
+| **High Quality** | `high` | High-res screen viewing, good print | Moderate (200 DPI) |
+| **Balanced** *(Default)* | `balanced` | Everyday sharing, email attachments | Standard (150 DPI) |
+| **Strong** | `strong` | Mobile viewing, saving space | Aggressive (120 DPI) |
+| **Maximum Compression** | `maximum-compression` | Strict file-size limits, drafts | Extreme (72 DPI) |
 
----
-
-## Compression Levels
-
-`pdfxz` has five explicit compression profiles. The default is **Balanced**.
-
-| Level                 | Best for                        | Quality   | Compression |
-| --------------------- | ------------------------------- | --------- | ----------- |
-| `maximum`             | Archival copies                 | Highest   | Lowest      |
-| `high`                | Good quality with smaller files | Very high | Moderate    |
-| `balanced`            | Everyday use                    | Good      | Moderate    |
-| `strong`              | Smaller files                   | Lower     | Strong      |
-| `maximum-compression` | Smallest possible files         | Lowest    | Highest     |
-
-The profiles use different image downsampling settings. Higher compression generally means smaller files and more visible quality loss.
-
-### Important
-
-There is no fixed compression percentage.
-
-A scanned PDF with many images may become much smaller, while a text-only PDF may change very little.
+*Note: Actual compression ratios depend heavily on the PDF's content. Scanned image-heavy PDFs will shrink dramatically, while text-only PDFs may see minimal changes.*
 
 ---
 
-## Safe Output and File Naming
+## 🛡️ Safety & Reliability Guarantees
 
-`pdfxz` is designed to keep your files safe.
+`pdfxz` is engineered to be strictly non-destructive.
 
-### Your original PDF is never overwritten
+1. **Input Immutability**: Your original PDF files are never modified, moved, or deleted.
+2. **Collision Avoidance**:
+   - In the **TUI**, if an output file exists, `pdfxz` automatically generates a unique name (e.g., `report_compressed (2).pdf`).
+   - In the **CLI**, existing outputs are protected. You must explicitly pass `--overwrite` to replace them.
+3. **Same-Path Rejection**: The engine will refuse to run if the input and output paths resolve to the exact same file.
+4. **Atomic Cleanup**: If Ghostscript crashes, times out, or the user cancels the operation, any partially written output file is immediately deleted.
+5. **Structure Preservation**: When compressing directories recursively, the output mirrors the input's folder structure. This prevents files with identical names in different subfolders from overwriting each other.
+6. **Signature Validation**: Files are checked for the `%PDF-` magic header. Corrupted files or text files mistakenly named `.pdf` are skipped and reported, rather than causing the batch to crash.
 
-The compressor refuses to use the same file as both input and output. The original input is never modified or deleted.
+---
 
-### Existing files are protected
+## ⚙️ Configuration & Environment Variables
 
-In the CLI, an existing output is not replaced unless you explicitly use:
+| Variable | Description |
+| :--- | :--- |
+| `PDFXZ_GS_PATH` | Explicit path to the Ghostscript executable. Bypasses automatic `PATH` discovery. |
+| `PDFXZ_CONFIG_DIR` | Override the default configuration directory (used for saving TUI themes). |
+
+**Default Config Locations:**
+- **Linux/macOS**: `~/.config/pdfxz/config.json`
+- **Windows**: `%APPDATA%\pdfxz\config.json`
+
+---
+
+## 🛠️ Development & Testing
+
+We welcome contributions! The test suite uses a mock Ghostscript executable, meaning you can run tests without having Ghostscript installed on your development machine.
+
+### Setup
 
 ```bash
---overwrite
-```
-
-In the TUI, existing outputs are never overwritten; pdfxz creates a unique filename instead.
-
-For example:
-
-```text
-report.pdf
-report_compressed.pdf
-report_compressed (2).pdf
-report_compressed (3).pdf
-```
-
-### Batch folders stay organized
-
-When scanning folders recursively, pdfxz keeps the original folder structure in the output directory. This prevents files with the same name in different folders from accidentally replacing each other.
-
-### Failed or cancelled jobs are cleaned up
-
-If Ghostscript fails or you cancel a compression, pdfxz removes any partial output file. Your input PDF remains untouched.
-
-### Invalid PDFs are detected
-
-pdfxz does not trust the `.pdf` extension alone. It also checks for the `%PDF-` file signature.
-
----
-
-## Development
-
-Clone the repository:
-
-```bash
-git clone https://github.com/pythyn/pdfxz
+git clone https://github.com/pythyn/pdfxz.git
 cd pdfxz
-```
 
-Create a virtual environment:
-
-```bash
+# Create and activate virtual environment
 python -m venv .venv
-```
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
-Activate it.
-
-Linux / macOS:
-
-```bash
-source .venv/bin/activate
-```
-
-Windows:
-
-```powershell
-.venv\Scripts\activate
-```
-
-Install the development dependencies:
-
-```bash
+# Install in editable mode with dev dependencies
 pip install -e ".[dev]"
 ```
 
-The project uses `pytest` and `pytest-asyncio` for development and testing.
+### Running Tests
 
-## Testing
-
-Run the full test suite:
+The project uses `pytest` and `pytest-asyncio` (for TUI testing via Textual's pilot).
 
 ```bash
+# Run all tests
 pytest
+
+# Run with coverage
+pytest --cov=pdfxz
+
+# Run only CLI tests
+pytest tests/test_cli.py
 ```
 
-The tests cover the main parts of the project, including:
-
-* TUI startup and interaction
-* CLI parsing and execution
-* PDF compression
-* cancellation and cleanup
-* compression profiles
-* file scanning and PDF validation
-* formatting and utility functions
-
-The test suite uses a small fake Ghostscript executable, so the tests do **not** need a real Ghostscript installation.
-
-The v0.2.1 tests also verify that the old TUI settings for recursive scanning, missing directories, and overwrite behavior are no longer present.
-
-## Project Structure
+### Project Architecture
 
 ```text
 pdfxz/
 ├── src/pdfxz/
-│   ├── app.py           # Interactive TUI
-│   ├── cli.py           # Command-line interface
-│   ├── compressor.py    # Ghostscript compression
-│   ├── profiles.py      # Compression profiles
-│   ├── scanner.py       # PDF discovery and validation
-│   ├── workers.py       # Batch processing
-│   ├── models.py        # Result and state models
-│   ├── formatting.py    # Output formatting helpers
-│   └── utils.py         # Paths, Ghostscript, and safety helpers
-│
+│   ├── app.py           # Textual TUI screens and widgets
+│   ├── cli.py           # Argparse CLI entry point
+│   ├── compressor.py    # Ghostscript subprocess wrapper & safety logic
+│   ├── workers.py       # ThreadPoolExecutor batch orchestration
+│   ├── scanner.py       # File discovery and %PDF- header validation
+│   ├── profiles.py      # Explicit Ghostscript parameter definitions
+│   ├── models.py        # Dataclasses for Results and State
+│   ├── formatting.py    # Pure functions for UI/CLI text rendering
+│   └── utils.py         # Path resolution and GS discovery
 ├── tests/
-│   ├── test_app.py
-│   ├── test_cli.py
-│   ├── test_compressor.py
-│   ├── test_profiles.py
-│   ├── test_scanner.py
-│   ├── test_utils.py
-│   ├── test_formatting.py
-│   └── fixtures/
-│       └── fake_gs.py
-│
-├── CHANGELOG.md
-├── LICENSE
-└── pyproject.toml
+│   ├── fixtures/        # fake_gs.py (Mock Ghostscript binary)
+│   ├── test_app.py      # Async TUI integration tests
+│   └── test_*.py        # Unit tests for all modules
+└── pyproject.toml       # Project metadata and dependencies
 ```
 
-The TUI and CLI use the same underlying compression and batch-processing code, which keeps behavior consistent between both modes.
+---
 
-## License
+## 📄 License
 
-MIT License.
+This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) file for details.
 
-See [LICENSE](LICENSE) for the full license text.
+*Disclaimer: `pdfxz` is an independent tool and is not affiliated with or endorsed by Artifex Software, Inc. (the developers of Ghostscript).*
