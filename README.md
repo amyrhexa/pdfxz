@@ -70,7 +70,7 @@ pip install pdfxz
 
 **From Source:**
 ```bash
-git clone https://github.com/pythyn/pdfxz.git
+git clone https://github.com/amyrhexa/pdfxz.git
 cd pdfxz
 pip install .
 ```
@@ -229,7 +229,7 @@ We welcome contributions! The test suite uses a mock Ghostscript executable, mea
 ### Setup
 
 ```bash
-git clone https://github.com/pythyn/pdfxz.git
+git clone https://github.com/amyrhexa/pdfxz.git
 cd pdfxz
 
 # Create and activate virtual environment

@@ -38,8 +38,8 @@ dev = [
 pdfxz = "pdfxz.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/pythyn/pdfxz"
-Issues = "https://github.com/pythyn/pdfxz/issues"
+Homepage = "https://github.com/amyrhexa/pdfxz"
+Issues = "https://github.com/amyrhexa/pdfxz/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pdfxz"]
