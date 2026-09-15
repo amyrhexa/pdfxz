@@ -24,6 +24,7 @@ class TestGhostscriptMissing:
         output_path = tmp_path / "out.pdf"
         result = PDFCompressor().compress(input_path, output_path, BALANCED)
         assert result.status == CompressionStatus.FAILED
+        assert result.error is not None
         assert "Ghostscript is not installed" in result.error
         assert not output_path.exists()
 
@@ -37,12 +38,12 @@ class TestSuccessfulCompression:
         assert result.status == CompressionStatus.SUCCESS
         assert result.output_path == output_path
         assert result.original_size == input_path.stat().st_size
+        assert result.compressed_size is not None
         assert result.compressed_size == output_path.stat().st_size
         assert result.compressed_size < result.original_size
         assert result.saved_bytes > 0
         assert result.elapsed_seconds >= 0
         assert output_path.exists()
-        # input must never be touched
         assert input_path.exists()
 
     def test_command_uses_argument_list_not_shell_string(
@@ -85,9 +86,10 @@ class TestFailureCleanup:
         output_path = tmp_path / "out.pdf"
         result = PDFCompressor().compress(input_path, output_path, BALANCED)
         assert result.status == CompressionStatus.FAILED
+        assert result.error is not None
         assert "simulated failure" in result.error
         assert not output_path.exists()
-        assert input_path.exists()  # input untouched
+        assert input_path.exists()
 
     def test_missing_output_despite_zero_exit_is_reported(
         self, mock_gs, make_pdf, tmp_path, monkeypatch
@@ -97,6 +99,7 @@ class TestFailureCleanup:
         output_path = tmp_path / "out.pdf"
         result = PDFCompressor().compress(input_path, output_path, BALANCED)
         assert result.status == CompressionStatus.FAILED
+        assert result.error is not None
         assert "no output file" in result.error.lower()
 
 
@@ -105,6 +108,7 @@ class TestCollisionProtection:
         input_path = make_pdf("in.pdf")
         result = PDFCompressor().compress(input_path, input_path, BALANCED)
         assert result.status == CompressionStatus.FAILED
+        assert result.error is not None
         assert "same as the input" in result.error
 
     def test_existing_output_rejected_without_overwrite(
@@ -117,8 +121,8 @@ class TestCollisionProtection:
             input_path, output_path, BALANCED, overwrite=False
         )
         assert result.status == CompressionStatus.FAILED
+        assert result.error is not None
         assert "already exists" in result.error
-        # original "existing output" content must be left alone
         assert output_path.read_bytes() == b"already here"
 
     def test_existing_output_allowed_with_overwrite(self, mock_gs, make_pdf, tmp_path):
@@ -142,6 +146,7 @@ class TestOutputDirectoryCreation:
             input_path, output_path, BALANCED, create_parents=False
         )
         assert result.status == CompressionStatus.FAILED
+        assert result.error is not None
         assert "does not exist" in result.error
 
     def test_missing_parent_dir_created_with_parents_flag(
@@ -181,5 +186,4 @@ class TestCancellation:
         assert result.status == CompressionStatus.CANCELLED
         assert not output_path.exists()
         assert input_path.exists()
-        # Should return promptly after cancellation, not wait out the full sleep.
         assert elapsed < 3.0

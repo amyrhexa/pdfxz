@@ -60,7 +60,8 @@ class CompressionResult:
 
     @property
     def ratio(self) -> float | None:
-        if not self.compressed_size:
+        """Compression ratio as original:compressed, or None if invalid/uncompressed."""
+        if self.compressed_size is None or self.compressed_size <= 0:
             return None
 
         return self.original_size / self.compressed_size
@@ -79,8 +80,35 @@ class BatchResult:
         return len(self.results)
 
     @property
-    def successful(self) -> int:
+    def completed(self) -> int:
+        """Files where Ghostscript ran to completion (SUCCESS, UNCHANGED, LARGER)."""
         return sum(1 for result in self.results if result.status.is_completed)
+
+    @property
+    def succeeded(self) -> int:
+        """Files that were successfully reduced in size (SUCCESS only)."""
+        return sum(
+            1 for result in self.results if result.status == CompressionStatus.SUCCESS
+        )
+
+    @property
+    def unchanged(self) -> int:
+        """Files where output size equaled input size."""
+        return sum(
+            1 for result in self.results if result.status == CompressionStatus.UNCHANGED
+        )
+
+    @property
+    def larger(self) -> int:
+        """Files where output size exceeded input size."""
+        return sum(
+            1 for result in self.results if result.status == CompressionStatus.LARGER
+        )
+
+    @property
+    def successful(self) -> int:
+        """Deprecated alias for `completed`."""
+        return self.completed
 
     @property
     def failed(self) -> int:
@@ -103,18 +131,23 @@ class BatchResult:
     @property
     def original_size(self) -> int:
         return sum(
-            result.original_size for result in self.results if result.original_size
+            result.original_size
+            for result in self.results
+            if result.original_size is not None
         )
 
     @property
     def compressed_size(self) -> int:
         return sum(
-            result.compressed_size for result in self.results if result.compressed_size
+            result.compressed_size
+            for result in self.results
+            if result.compressed_size is not None
         )
 
     @property
     def saved_bytes(self) -> int:
-        return self.original_size - self.compressed_size
+        """Sum of actual saved bytes across completed files; avoids ghost savings on failures."""
+        return sum(result.saved_bytes for result in self.results)
 
     @property
     def reduction_percent(self) -> float:

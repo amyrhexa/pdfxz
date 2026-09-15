@@ -4,11 +4,13 @@
 
 `pdfxz` is a dual-mode PDF compression tool powered by Ghostscript. It offers a beautiful, keyboard-driven Terminal UI (TUI) for everyday use, and a robust Command-Line Interface (CLI) for scripts, batch processing, and automation.
 
+<!-- markdownlint-disable MD033 -->
 <p align="center">
   <img src="image/screenshot.png" alt="pdfxz TUI Screenshot" height="70%">
   <br>
   <em>Interactive Terminal UI (TUI)</em>
 </p>
+<!-- markdownlint-enable MD033 -->
 
 ---
 
@@ -33,21 +35,25 @@
 Ghostscript is the engine that powers the compression. It must be installed on your system first.
 
 **macOS (Homebrew):**
+
 ```bash
 brew install ghostscript
 ```
 
 **Ubuntu / Debian:**
+
 ```bash
 sudo apt update && sudo apt install ghostscript
 ```
 
 **Fedora:**
+
 ```bash
 sudo dnf install ghostscript
 ```
 
 **Arch Linux:**
+
 ```bash
 sudo pacman -S ghostscript
 ```
@@ -55,7 +61,8 @@ sudo pacman -S ghostscript
 **Windows:**
 Download the official AGPL/GPL installer from [ghostscript.com](https://www.ghostscript.com/releases/gsdnld.html). Ensure the installation directory (e.g., `C:\Program Files\gs\bin`) is added to your system `PATH`.
 
-*Verify installation:*
+_Verify installation:_
+
 ```bash
 gs --version      # macOS/Linux
 gswin64c --version # Windows
@@ -64,13 +71,15 @@ gswin64c --version # Windows
 ### 2. Install pdfxz
 
 **From PyPI (Recommended):**
+
 ```bash
 pip install pdfxz
 ```
 
 **From Source:**
+
 ```bash
-git clone https://github.com/amyrhexa/pdfxz.git
+git clone [https://github.com/amyrhexa/pdfxz.git](https://github.com/amyrhexa/pdfxz.git)
 cd pdfxz
 pip install .
 ```
@@ -80,6 +89,7 @@ pip install .
 ## 🚀 Quick Start
 
 ### Interactive TUI
+
 Simply run `pdfxz` without any arguments to launch the interactive interface:
 
 ```bash
@@ -105,12 +115,14 @@ pdfxz
 ```
 
 **TUI Highlights:**
+
 - Use `Tab` to navigate and `Enter` to select.
 - Built-in directory browser (`Browse...`) eliminates manual path typing.
 - Live progress tracking, ETA, and per-file status reporting.
 - Press `Esc` at any time to safely cancel a running batch.
 
 ### Command-Line Interface (CLI)
+
 For scripts and quick tasks, pass the input path directly:
 
 ```bash
@@ -127,30 +139,33 @@ pdfxz ~/Documents/papers -o ~/Documents/compressed -r
 
 ### Basic Operations
 
-| Goal | Command |
-| :--- | :--- |
-| **Compress one file** | `pdfxz input.pdf` |
-| **Specify output file** | `pdfxz input.pdf -o output.pdf` |
-| **Compress a folder** | `pdfxz ./papers -o ./compressed` |
-| **Recursive folder scan** | `pdfxz ./papers -o ./compressed -r` |
+| Goal                          | Command                                   |
+| :---------------------------- | :---------------------------------------- |
+| **Compress one file**         | `pdfxz input.pdf`                         |
+| **Specify output file**       | `pdfxz input.pdf -o output.pdf`           |
+| **Compress a folder**         | `pdfxz ./papers -o ./compressed`          |
+| **Recursive folder scan**     | `pdfxz ./papers -o ./compressed -r`       |
 | **Force create missing dirs** | `pdfxz input.pdf -o ./new/dir/out.pdf -p` |
 
 ### Advanced Operations
 
 **Parallel Processing:**
 Speed up large batches by running multiple Ghostscript instances concurrently.
+
 ```bash
 pdfxz ./huge_archive -o ./compressed -r --jobs 4
 ```
 
 **Strict Scripting Mode:**
 Prevent the TUI from accidentally launching in automated environments (e.g., cron jobs, CI/CD). If `INPUT` is missing, it will exit with an error instead of opening the UI.
+
 ```bash
 pdfxz --no-tui input.pdf -o output.pdf
 ```
 
 **Debugging:**
 Enable verbose logging to troubleshoot Ghostscript errors.
+
 ```bash
 pdfxz input.pdf --debug
 ```
@@ -170,7 +185,7 @@ Options:
   -q, --quality LEVEL   Compression profile (default: balanced).
   -r, --recursive       Recurse into subdirectories.
   --overwrite           Allow overwriting an existing output file.
-  --jobs N              Number of parallel Ghostscript jobs (default: 1).
+  --jobs N              Number of parallel Ghostscript jobs to run (default: 1).
   --no-tui              Never launch the interactive TUI.
   --debug               Enable verbose debug logging.
   --version             Show version and exit.
@@ -182,15 +197,15 @@ Options:
 
 `pdfxz` avoids Ghostscript's vague `/screen` or `/ebook` presets. Instead, it uses explicit, version-independent parameters for predictable results.
 
-| Profile | Key | Best For | Image Downsampling |
-| :--- | :--- | :--- | :--- |
-| **Maximum Quality** | `maximum` | Archival, print-ready documents | Minimal (300+ DPI) |
-| **High Quality** | `high` | High-res screen viewing, good print | Moderate (200 DPI) |
-| **Balanced** *(Default)* | `balanced` | Everyday sharing, email attachments | Standard (150 DPI) |
-| **Strong** | `strong` | Mobile viewing, saving space | Aggressive (120 DPI) |
-| **Maximum Compression** | `maximum-compression` | Strict file-size limits, drafts | Extreme (72 DPI) |
+| Profile                  | Key                   | Best For                            | Image Downsampling   |
+| :----------------------- | :-------------------- | :---------------------------------- | :------------------- |
+| **Maximum Quality**      | `maximum`             | Archival, print-ready documents     | Minimal (300+ DPI)   |
+| **High Quality**         | `high`                | High-res screen viewing, good print | Moderate (200 DPI)   |
+| **Balanced** _(Default)_ | `balanced`            | Everyday sharing, email attachments | Standard (150 DPI)   |
+| **Strong**               | `strong`              | Mobile viewing, saving space        | Aggressive (120 DPI) |
+| **Maximum Compression**  | `maximum-compression` | Strict file-size limits, drafts     | Extreme (72 DPI)     |
 
-*Note: Actual compression ratios depend heavily on the PDF's content. Scanned image-heavy PDFs will shrink dramatically, while text-only PDFs may see minimal changes.*
+_Note: Actual compression ratios depend heavily on the PDF's content. Scanned image-heavy PDFs will shrink dramatically, while text-only PDFs may see minimal changes._
 
 ---
 
@@ -211,12 +226,13 @@ Options:
 
 ## ⚙️ Configuration & Environment Variables
 
-| Variable | Description |
-| :--- | :--- |
-| `PDFXZ_GS_PATH` | Explicit path to the Ghostscript executable. Bypasses automatic `PATH` discovery. |
-| `PDFXZ_CONFIG_DIR` | Override the default configuration directory (used for saving TUI themes). |
+| Variable           | Description                                                                       |
+| :----------------- | :-------------------------------------------------------------------------------- |
+| `PDFXZ_GS_PATH`    | Explicit path to the Ghostscript executable. Bypasses automatic `PATH` discovery. |
+| `PDFXZ_CONFIG_DIR` | Override the default configuration directory (used for saving TUI themes).        |
 
 **Default Config Locations:**
+
 - **Linux/macOS**: `~/.config/pdfxz/config.json`
 - **Windows**: `%APPDATA%\pdfxz\config.json`
 
@@ -229,7 +245,7 @@ We welcome contributions! The test suite uses a mock Ghostscript executable, mea
 ### Setup
 
 ```bash
-git clone https://github.com/amyrhexa/pdfxz.git
+git clone [https://github.com/amyrhexa/pdfxz.git](https://github.com/amyrhexa/pdfxz.git)
 cd pdfxz
 
 # Create and activate virtual environment
@@ -282,4 +298,4 @@ pdfxz/
 
 This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) file for details.
 
-*Disclaimer: `pdfxz` is an independent tool and is not affiliated with or endorsed by Artifex Software, Inc. (the developers of Ghostscript).*
+_Disclaimer: `pdfxz` is an independent tool and is not affiliated with or endorsed by Artifex Software, Inc. (the developers of Ghostscript)._

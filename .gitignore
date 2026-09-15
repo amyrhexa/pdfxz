@@ -1,16 +1,42 @@
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
-*.egg-info/
-.eggs/
+*$py.class
+
+# Distribution / packaging
 build/
 dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
 .venv/
 venv/
+env/
+
+# Testing and coverage
 .pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Type checking and linting
 .mypy_cache/
 .ruff_cache/
-.coverage
-htmlcov/
+
+# Ignore PDFs generated during local runs, but retain test fixtures
 *.pdf
 !tests/**/*.pdf
+!tests/*.pdf
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating system artifacts
 .DS_Store
+Thumbs.db

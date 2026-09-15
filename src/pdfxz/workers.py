@@ -24,6 +24,7 @@ from .models import BatchResult, CompressionResult, CompressionStatus
 from .profiles import CompressionProfile
 from .scanner import discover_pdfs, validate_pdf
 from .utils import (
+    is_same_path,
     plan_batch_outputs,
     plan_single_output,
     unique_output_path,
@@ -57,9 +58,10 @@ def build_batch_jobs(
 
     This is the shared planning logic for CLI and TUI.
 
-    - Single file: one job.
+    - Single file: one job; refuses identical input and output targets.
     - Directory: discover PDFs, preserve relative directory structure.
-    - Recursive directory scans refuse output roots inside the input root.
+    - Both recursive and non-recursive directory scans refuse output roots
+      that equal or nest inside the input root to prevent re-discovery cycles.
     - `uniquify=True` is used by the TUI to avoid overwriting outputs.
     """
     input_path = Path(input_path).expanduser()
@@ -73,6 +75,9 @@ def build_batch_jobs(
             raise BatchPlanError(f"Input file is not a .pdf: {input_path}")
 
         output_path = plan_single_output(input_path, output_arg)
+
+        if is_same_path(input_path, output_path):
+            raise BatchPlanError("Output path is the same as the input path.")
 
         if uniquify:
             output_path = unique_output_path(output_path)
@@ -96,22 +101,21 @@ def build_batch_jobs(
             f"{output_root}"
         )
 
-    if recursive:
-        try:
-            resolved_input = input_path.resolve()
-            resolved_output = output_root.resolve()
+    # Collision guard applies to all directory batches (recursive and non-recursive)
+    # to avoid discovering generated PDFs as new inputs in subsequent scans.
+    try:
+        resolved_input = input_path.resolve()
+        resolved_output = output_root.resolve()
 
-            if resolved_output == resolved_input or resolved_output.is_relative_to(
-                resolved_input
-            ):
-                raise BatchPlanError(
-                    "Output directory must not be inside the recursively scanned "
-                    "input directory."
-                )
-        except OSError:
-            # If resolution fails, allow downstream filesystem errors to be
-            # reported naturally during compression.
-            pass
+        if resolved_output == resolved_input or resolved_output.is_relative_to(
+            resolved_input
+        ):
+            raise BatchPlanError(
+                "Output directory must not be the same as or inside the "
+                "input directory."
+            )
+    except OSError:
+        pass
 
     mapping = plan_batch_outputs(discovered, input_path, output_root)
     jobs: list[BatchJob] = []
@@ -126,14 +130,7 @@ def build_batch_jobs(
 
 
 class BatchRunner:
-    """Runs a sequence of `BatchJob`s through validation and compression.
-
-    One failed file never aborts the batch - the loop always continues to
-    the next job.
-
-    Parallelism is opt-in via `max_workers > 1`. The default remains fully
-    sequential for predictable resource usage.
-    """
+    """Runs a sequence of `BatchJob`s through validation and compression."""
 
     def __init__(self, compressor: PDFCompressor | None = None) -> None:
         self.compressor = compressor or PDFCompressor()
@@ -246,7 +243,7 @@ class BatchRunner:
 
                         try:
                             result = future.result()
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001
                             result = CompressionResult(
                                 input_path=job.input_path,
                                 output_path=None,
@@ -261,8 +258,6 @@ class BatchRunner:
                             on_progress(result, completed, total)
 
                 except BaseException:
-                    # Deliberate cleanup-only handler: cancel pending work and
-                    # propagate the original failure without masking it.
                     if cancel_event is not None:
                         cancel_event.set()
 

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 from pdfxz.formatting import (
-    compression_ratio,
     format_bytes,
     format_duration,
     format_mb,
-    format_ratio,
     format_size_change,
     reduction_percent,
     truncate_filename,
@@ -68,19 +66,6 @@ class TestReductionPercent:
     def test_zero_original_no_division_error(self):
         assert reduction_percent(0, 0) == 0.0
         assert reduction_percent(0, 500) == 0.0
-
-
-class TestCompressionRatio:
-    def test_typical_ratio(self):
-        ratio = compression_ratio(245, 78)
-        assert round(ratio, 2) == round(245 / 78, 2)
-
-    def test_zero_compressed_no_division_error(self):
-        assert compression_ratio(1000, 0) is None
-
-    def test_format_ratio(self):
-        assert format_ratio(3.1415) == "3.14:1"
-        assert format_ratio(None) == "n/a"
 
 
 class TestFormatMb:

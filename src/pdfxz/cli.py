@@ -258,12 +258,16 @@ def _print_result_line(result: CompressionResult, index: int, total: int) -> Non
     elif result.status == CompressionStatus.CANCELLED:
         print(f"{prefix} CANCEL  {name}")
     else:
-        change = format_size_change(
-            result.original_size,
-            result.compressed_size or result.original_size,
+        compressed = (
+            result.compressed_size
+            if result.compressed_size is not None
+            else result.original_size
         )
+        change = format_size_change(result.original_size, compressed)
         before = format_bytes(result.original_size)
-        after = format_bytes(result.compressed_size or 0)
+        after = format_bytes(
+            result.compressed_size if result.compressed_size is not None else 0
+        )
         print(f"{prefix} OK      {name}: {before} -> {after} ({change})")
 
 
@@ -273,7 +277,14 @@ def _print_summary(batch: BatchResult) -> None:
     print("PDFXZ REPORT")
     print("=" * 60)
     print(f"Files discovered   {batch.total}")
-    print(f"Successful         {batch.successful}")
+    print(f"Completed          {batch.completed}")
+
+    if batch.unchanged:
+        print(f"Unchanged          {batch.unchanged}")
+
+    if batch.larger:
+        print(f"Larger             {batch.larger}")
+
     print(f"Failed             {batch.failed}")
 
     if batch.skipped:

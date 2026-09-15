@@ -84,7 +84,7 @@ class TestSingleFileMode:
 
         out = capsys.readouterr().out
         assert "PDFXZ REPORT" in out
-        assert "Successful         1" in out
+        assert "Completed          1" in out
 
     def test_compress_single_file_positional_output(self, mock_gs, make_pdf, tmp_path):
         input_path = make_pdf("in.pdf")

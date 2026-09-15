@@ -15,16 +15,11 @@ def format_bytes(num_bytes: int) -> str:
         return f"-{format_bytes(-num_bytes)}"
 
     size = float(num_bytes)
-
-    # All units except the final one are scaled conditionally. The final
-    # unit is returned unconditionally to preserve the original behaviour
-    # for extremely large values.
-    for unit in _UNITS[:-1]:
-        if size < 1024:
+    for i, unit in enumerate(_UNITS):
+        if size < 1024 or i == len(_UNITS) - 1:
             if unit == "B":
                 return f"{int(size)} B"
             return f"{size:.2f} {unit}"
-
         size /= 1024
 
     return f"{size:.2f} {_UNITS[-1]}"
@@ -32,7 +27,7 @@ def format_bytes(num_bytes: int) -> str:
 
 def format_duration(seconds: float) -> str:
     """Render a duration as ``MM:SS`` (or ``HH:MM:SS`` for long batches)."""
-    total = max(0, int(round(seconds)))
+    total = max(0, round(seconds))
 
     hours, remainder = divmod(total, 3600)
     minutes, secs = divmod(remainder, 60)
@@ -49,22 +44,6 @@ def reduction_percent(original: int, compressed: int) -> float:
         return 0.0
 
     return ((original - compressed) / original) * 100
-
-
-def compression_ratio(original: int, compressed: int) -> float | None:
-    """Compression ratio as original:compressed, or None if compressed is 0."""
-    if compressed <= 0:
-        return None
-
-    return original / compressed
-
-
-def format_ratio(ratio: float | None) -> str:
-    """Render a compression ratio as ``N.NN:1``, or ``n/a`` when undefined."""
-    if ratio is None:
-        return "n/a"
-
-    return f"{ratio:.2f}:1"
 
 
 def format_mb(num_bytes: int, decimals: int = 2) -> str:
@@ -85,11 +64,6 @@ def truncate_filename(name: str, max_length: int = 28) -> str:
     Example:
 
         very_long_filename_from_a_scanner.pdf -> very_long_filename_from_a...
-
-    Used anywhere a filename is displayed in a fixed-width UI element so a
-    single long name can't stretch the layout. The full name should still
-    be surfaced elsewhere (e.g. a tooltip) wherever the UI framework
-    supports it.
     """
     if len(name) <= max_length:
         return name

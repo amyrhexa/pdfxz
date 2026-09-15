@@ -17,12 +17,14 @@ class TestValidatePdf:
     def test_missing_file(self, tmp_path):
         result = validate_pdf(tmp_path / "does_not_exist.pdf")
         assert result.ok is False
+        assert result.reason is not None
         assert "does not exist" in result.reason
 
     def test_invalid_signature(self, make_pdf):
         path = make_pdf("fake.pdf", content=INVALID_PDF_BYTES)
         result = validate_pdf(path)
         assert result.ok is False
+        assert result.reason is not None
         assert "not a valid PDF" in result.reason
 
     def test_empty_file(self, make_pdf):
@@ -35,6 +37,7 @@ class TestValidatePdf:
         d.mkdir()
         result = validate_pdf(d)
         assert result.ok is False
+        assert result.reason is not None
         assert "regular file" in result.reason
 
     def test_unreadable_file(self, make_pdf, monkeypatch):
@@ -46,10 +49,10 @@ class TestValidatePdf:
         monkeypatch.setattr(os, "access", fake_access)
         result = validate_pdf(path)
         assert result.ok is False
+        assert result.reason is not None
         assert "not readable" in result.reason
 
     def test_does_not_trust_extension_alone(self, make_pdf):
-        # .pdf extension but bad content should still fail validation.
         path = make_pdf("trustme.pdf", content=b"not a pdf at all")
         assert validate_pdf(path).ok is False
 

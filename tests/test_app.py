@@ -4,9 +4,18 @@ import asyncio
 
 import pytest
 from textual.css.query import NoMatches
+from textual.widgets import Input
 
-from pdfxz.app import ConfigScreen, DirectoryPicker, PDFXZApp, QualitySlider
+from pdfxz.app import (
+    ConfigScreen,
+    DirectoryPicker,
+    PDFXZApp,
+    ProcessingScreen,
+    QualitySlider,
+    ReportScreen,
+)
 from pdfxz.profiles import DEFAULT_QUALITY
+from pdfxz.workers import BatchJob
 
 
 @pytest.mark.asyncio
@@ -29,9 +38,9 @@ async def test_compress_button_disabled_until_valid_input(mock_gs, make_pdf):
         button = app.screen.query_one("#compress-button")
         assert button.disabled is True
 
-        field = app.screen.query_one("#input-field")
+        field = app.screen.query_one("#input-field", Input)
         field.value = str(pdf)
-        field.post_message(field.Changed(field, str(pdf)))
+        field.post_message(Input.Changed(field, str(pdf)))
 
         await asyncio.sleep(0.35)
         await pilot.pause()
@@ -135,7 +144,7 @@ async def test_directory_picker_escape_dismisses_without_selection(mock_gs):
     async with app.run_test() as pilot:
         await pilot.pause()
 
-        input_before = app.screen.query_one("#input-field").value
+        input_before = app.screen.query_one("#input-field", Input).value
 
         await pilot.click("#browse-input-button")
         await pilot.pause()
@@ -146,7 +155,7 @@ async def test_directory_picker_escape_dismisses_without_selection(mock_gs):
         await pilot.pause()
 
         assert isinstance(app.screen, ConfigScreen)
-        assert app.screen.query_one("#input-field").value == input_before
+        assert app.screen.query_one("#input-field", Input).value == input_before
 
 
 @pytest.mark.asyncio
@@ -162,3 +171,33 @@ async def test_screenshot_command_removed_but_others_kept(mock_gs):
         assert "Screenshot" not in titles
         assert "Quit" in titles
         assert "Theme" in titles
+
+
+@pytest.mark.asyncio
+async def test_worker_exception_transitions_to_report_screen(
+    mock_gs, make_pdf, monkeypatch
+):
+    pdf = make_pdf("fault.pdf")
+    app = PDFXZApp()
+
+    def crash_runner(*args, **kwargs):
+        raise RuntimeError("Ghostscript engine crashed unexpectedly")
+
+    monkeypatch.setattr("pdfxz.app.BatchRunner.run", crash_runner)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        jobs = [BatchJob(input_path=pdf, output_path=pdf.with_name("out.pdf"))]
+        app.push_screen(ProcessingScreen(jobs=jobs, quality="balanced"))
+
+        for _ in range(25):
+            await asyncio.sleep(0.05)
+            await pilot.pause()
+            if isinstance(app.screen, ReportScreen):
+                break
+
+        assert isinstance(app.screen, ReportScreen)
+        assert app.screen.batch_result.failed == 1
+        assert "Ghostscript engine crashed" in (
+            app.screen.batch_result.results[0].error or ""
+        )

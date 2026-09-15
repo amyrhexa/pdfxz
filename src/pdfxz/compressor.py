@@ -38,8 +38,12 @@ class GhostscriptNotFoundError(RuntimeError):
 def _terminate_and_reap(process: subprocess.Popen) -> None:
     """Terminate/kill a Ghostscript subprocess and reap it.
 
-    This is intentionally defensive: cleanup must never mask an original
-    failure, timeout, or cancellation.
+    Two-stage shutdown pattern:
+    1. SIGTERM (POSIX) or TerminateProcess (Windows) allows cooperative exit.
+    2. A 3-second communicate() deadline waits for process shutdown while draining
+       stdout/stderr pipes, preventing OS pipe buffer deadlocks.
+    3. Escalates to SIGKILL if Ghostscript does not respond within 3 seconds.
+    4. A final communicate(timeout=3) guarantees PID reaping to prevent zombie processes.
     """
     with contextlib.suppress(OSError):
         process.terminate()
@@ -252,6 +256,13 @@ class PDFCompressor:
                 except subprocess.TimeoutExpired:
                     timed_out = True
                     _terminate_and_reap(process)
+            # Subprocess polling rationale:
+            # Python's subprocess.Popen does not provide a cross-platform API to wait
+            # simultaneously on a child process and a threading.Event. Polling with
+            # communicate(timeout=0.2) delegates to kernel-level waits (select/WaitForSingleObject),
+            # consuming virtually zero CPU while keeping cancellation latency under 200ms.
+            # Avoid replacing this with background watcher threads or async subprocessing,
+            # which introduce race conditions during pipe teardown across platforms.
             else:
                 deadline = (
                     start + effective_timeout if effective_timeout is not None else None

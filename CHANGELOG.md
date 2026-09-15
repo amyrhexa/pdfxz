@@ -1,11 +1,40 @@
+<!-- markdownlint-disable MD024 -->
+
 # Changelog
 
 All notable changes to this project are documented in this file.
 
-
-## [0.3.0]
+## [1.0.0]
 
 ### Added
+
+- Hardened worker exception handling in `ProcessingScreen`: unexpected runtime failures during batch execution now cleanly capture partial results, generate synthetic error records for remaining jobs, notify the user, and transition safely to the report screen instead of hanging.
+- Comprehensive collision detection in `build_batch_jobs`: directory batches (both recursive and non-recursive) now strictly forbid output roots identical to or nested inside the input directory to prevent infinite discovery loops. Single-file mode now rejects identical input and output paths at the planning stage.
+- Granular outcome counters in `BatchResult`: added `completed`, `succeeded`, `unchanged`, and `larger` properties, while retaining `successful` as a backwards-compatible alias to `completed`.
+- Proportional click navigation for `QualitySlider`: clicking anywhere along the widget directly selects the corresponding compression profile based on relative horizontal position.
+- Dedicated test suites covering worker crash resilience, input/output collisions, zero-byte file aggregations, and metric separation.
+
+### Changed
+
+- Renamed summary report metrics in CLI and TUI from "Successful" to "Completed" to accurately distinguish completed jobs from files that grew (`LARGER`) or remained unchanged (`UNCHANGED`).
+- Unified compression ratio calculation into a single source of truth (`CompressionResult.ratio`) and removed unused formatting helper functions.
+- Simplified byte formatting (`format_bytes`) using a straightforward unit-scaling loop.
+- Renamed internal screen state attribute `ReportScreen.batch` to `batch_result` to eliminate attribute shadowing with Textual's DOM batch update context manager.
+- Added visible note in `ConfigScreen` clarifying that folder selection always scans recursively.
+- Documented Ghostscript 200ms subprocess polling and two-stage process reaping (`SIGTERM` -> `SIGKILL`) rationale.
+
+### Fixed
+
+- Fixed ghost savings calculation bug where failed or skipped jobs with unpopulated compressed sizes artificially inflated total saved bytes in `BatchResult.saved_bytes`.
+- Fixed size aggregation checks in `BatchResult` to explicitly check `is not None`, preventing zero-byte (`0 B`) files from being skipped during summation.
+- Fixed falsy fallback in CLI result formatting where compressed files of 0 bytes incorrectly defaulted to the original size.
+- Restored `ConfigScreen` compress button and validation state when returning from `ReportScreen` via "New batch".
+- Resolved all type-checking issues (DOM binding variance, `DirEntry` string path extraction, and widget attribute queries).
+
+## [1.0.0]
+
+### Added
+
 - The TUI now persists the selected theme and restores it on the next launch.
 - Theme preference is stored in a small JSON config file:
   `~/.config/pdfxz/config.json` on Linux/macOS, or `%APPDATA%/pdfxz/config.json`
@@ -16,19 +45,21 @@ All notable changes to this project are documented in this file.
   directories and `.pdf` files.
 
 ### Changed
+
 - Improved responsive behavior for small terminals, including 80x24 layouts.
 - The processing screen and directory picker now use scrollable containers.
 - Replaced fixed-width/fixed-height TUI rules with fluid sizing and
   min/max constraints.
 
 ### Fixed
+
 - Reduced layout clipping in the TUI when the terminal is small.
 - The file browser no longer displays non-PDF files.
-
 
 ## [0.2.0]
 
 ### Changed
+
 - TUI redesigned to be more compact and minimal: smaller fields/buttons, a
   larger/bolder title, and a volume-control-style slider.
 - TUI's Input/Output fields now have a **Browse…** button that opens a
@@ -50,6 +81,7 @@ All notable changes to this project are documented in this file.
   (Quit, Theme, etc.) are unchanged.
 
 ### Fixed
+
 - Test collection failure (`ModuleNotFoundError: No module named 'tests'`)
   when running the suite via the bare `pytest` command instead of
   `python -m pytest`. Root cause: `tests/` has no `__init__.py`, so
@@ -66,6 +98,7 @@ All notable changes to this project are documented in this file.
 ## [0.1.0] - Initial release
 
 ### Added
+
 - Interactive Textual TUI: configuration screen, live processing screen with
   cancellable progress, and a scrollable final report screen.
 - Non-interactive CLI supporting single-file and directory (batch) modes,
