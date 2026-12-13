@@ -1,14 +1,11 @@
-"""Lightweight persisted settings for pdfxz.
-
-Currently stores only the selected TUI theme, but the format is a plain
-JSON object so future settings can be added without another migration.
+"""Lightweight persisted settings for pdfxz (currently just the TUI theme).
 
 Default locations:
 
-- Linux/macOS: ~/.config/pdfxz/config.json
-- Windows: %APPDATA%/pdfxz/config.json
+- Linux/macOS: ``$XDG_CONFIG_HOME/pdfxz/config.json`` (``~/.config/pdfxz``)
+- Windows: ``%APPDATA%/pdfxz/config.json``
 
-Set PDFXZ_CONFIG_DIR to override the configuration directory.
+Set ``PDFXZ_CONFIG_DIR`` to override the directory.
 """
 
 from __future__ import annotations
@@ -49,6 +46,11 @@ def config_path() -> Path:
     return config_dir() / "config.json"
 
 
+def log_path() -> Path:
+    """Where the TUI writes its debug log (never to the terminal)."""
+    return config_dir() / "pdfxz.log"
+
+
 def load_config() -> dict[str, object]:
     """Load config from disk, returning an empty dict on any problem."""
     path = config_path()
@@ -84,7 +86,7 @@ def save_config(config: dict[str, object]) -> None:
 
 
 def load_theme(default: str | None = None) -> str | None:
-    """Return the persisted theme name, or `default` if none is stored."""
+    """Return the persisted theme name, or ``default`` if none is stored."""
     theme = load_config().get(_THEME_KEY)
 
     if isinstance(theme, str) and theme.strip():

@@ -1,18 +1,12 @@
 """Explicit compression profiles.
 
-Ghostscript ships coarse presets (``/screen``, ``/ebook``, ``/printer``,
-``/prepress``) via ``-dPDFSETTINGS``. Their exact numeric behaviour has
-drifted across Ghostscript versions and is not documented as stable, so
-pdfxz does not rely on them. Instead every user-facing quality level maps
-to an explicit, versioned set of Ghostscript switches defined here. This
-keeps behaviour predictable and testable independent of the Ghostscript
-version installed on a given machine.
+Ghostscript's coarse ``-dPDFSETTINGS`` presets (``/screen``, ``/ebook`` ...)
+have drifted between Ghostscript versions, so pdfxz does not use them. Each
+user-facing level maps to an explicit set of image-downsampling switches.
 
-The five profiles differ primarily in image downsampling resolution and
-threshold, which is the single biggest lever on output size for typical
-(figure- and scan-heavy) academic PDFs. ``balanced`` intentionally
-reproduces the resolution values used by the original reference
-implementation (150/150/300 DPI), so it behaves as a drop-in default.
+Only image *resolution* and the downsample threshold differ between profiles.
+Image filters and JPEG quality are left at Ghostscript's own defaults, so
+exact output sizes can still vary a little between Ghostscript versions.
 """
 
 from __future__ import annotations
@@ -38,9 +32,7 @@ class CompressionProfile:
     def gs_args(self) -> list[str]:
         """Ghostscript arguments implementing this profile.
 
-        Does not include ``-sOutputFile`` or the input path; the compressor
-        appends those separately so this method stays a pure function of
-        the profile.
+        Excludes ``-sOutputFile`` and the input path; the compressor adds them.
         """
         return [
             "-sDEVICE=pdfwrite",
@@ -77,10 +69,7 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "maximum": CompressionProfile(
         key="maximum",
         label="Maximum Quality",
-        description=(
-            "Minimal quality loss. Only unusually high-resolution images are "
-            "downsampled; intended for archival copies."
-        ),
+        description="Barely touches your images. Best for archives and printing.",
         color_image_resolution=300,
         gray_image_resolution=300,
         mono_image_resolution=1200,
@@ -89,10 +78,7 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "high": CompressionProfile(
         key="high",
         label="High Quality",
-        description=(
-            "Good visual quality with moderate compression; suitable for "
-            "print-quality figures."
-        ),
+        description="Looks great on screen and in print, with a modest size cut.",
         color_image_resolution=200,
         gray_image_resolution=200,
         mono_image_resolution=600,
@@ -101,7 +87,7 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "balanced": CompressionProfile(
         key="balanced",
         label="Balanced",
-        description="General-purpose default. Matches typical screen/print needs.",
+        description="The everyday choice: good for email and sharing.",
         color_image_resolution=150,
         gray_image_resolution=150,
         mono_image_resolution=300,
@@ -110,9 +96,7 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "strong": CompressionProfile(
         key="strong",
         label="Strong Compression",
-        description=(
-            "Smaller files with a visible, but usually acceptable, quality trade-off."
-        ),
+        description="Noticeably smaller files; images are a bit softer.",
         color_image_resolution=120,
         gray_image_resolution=120,
         mono_image_resolution=200,
@@ -121,16 +105,22 @@ QUALITY_PROFILES: dict[str, CompressionProfile] = {
     "maximum-compression": CompressionProfile(
         key="maximum-compression",
         label="Maximum Compression",
-        description=(
-            "Prioritizes file size above all else; images will show noticeable "
-            "quality loss."
-        ),
+        description="Smallest possible size. Images will look visibly rougher.",
         color_image_resolution=72,
         gray_image_resolution=72,
         mono_image_resolution=150,
         downsample_threshold=1.0,
     ),
 }
+
+# Explicit order (lightest -> strongest) so UI widgets never depend on dict order.
+QUALITY_ORDER: tuple[str, ...] = (
+    "maximum",
+    "high",
+    "balanced",
+    "strong",
+    "maximum-compression",
+)
 
 DEFAULT_QUALITY = "balanced"
 

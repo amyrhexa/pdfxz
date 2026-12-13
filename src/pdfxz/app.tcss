@@ -1,7 +1,7 @@
-/* pdfxz TUI stylesheet: dark theme, restrained color, compact and responsive. */
+/* pdfxz TUI stylesheet. Only theme variables are used, so every theme works. */
 
 Screen {
-    background: $surface;
+    background: $background;
 }
 
 #config-body,
@@ -16,7 +16,7 @@ Screen {
 #title {
     text-style: bold;
     color: $text;
-    background: $accent;
+    background: $primary 30%;
     content-align: center middle;
     width: 100%;
     height: 3;
@@ -34,7 +34,7 @@ Screen {
 }
 
 .field-label {
-    color: $text;
+    color: $primary;
     text-style: bold;
     width: 100%;
     height: 1;
@@ -44,15 +44,12 @@ Screen {
 .field-row {
     width: 100%;
     height: 3;
-    margin-bottom: 0;
 }
 
 .field-hint {
     color: $text-muted;
     width: 100%;
-    height: 1;
-    margin-top: 0;
-    margin-bottom: 0;
+    height: auto;
 }
 
 Input {
@@ -61,7 +58,7 @@ Input {
 }
 
 Input:focus {
-    border: heavy $accent;
+    border: tall $accent;
 }
 
 Button {
@@ -71,31 +68,35 @@ Button {
     height: 3;
 }
 
-Button:focus {
-    border: heavy $accent;
-}
-
 .browse-button {
-    width: 12;
+    width: 14;
     margin-left: 1;
 }
 
 #quality-slider {
     width: 100%;
     height: 3;
-    margin-top: 0;
-    color: $accent;
+    color: $primary;
     border: tall $surface-lighten-1;
+    background: $surface;
 }
 
 #quality-slider:focus {
     text-style: bold;
-    border: heavy $accent;
+    border: tall $accent;
+}
+
+#quality-description {
+    color: $text-muted;
+    width: 100%;
+    height: auto;
+    min-height: 1;
 }
 
 #validation-message {
     width: 100%;
-    height: 1;
+    height: auto;
+    min-height: 1;
     margin-top: 1;
     color: $text-muted;
 }
@@ -121,7 +122,7 @@ DirectoryPicker {
     min-width: 40;
     min-height: 15;
     background: $panel;
-    border: round $accent;
+    border: round $primary;
     padding: 1 2;
 }
 
@@ -129,7 +130,7 @@ DirectoryPicker {
     text-style: bold;
     height: 1;
     margin-bottom: 1;
-    color: $accent;
+    color: $primary;
 }
 
 #picker-tree {
@@ -138,12 +139,12 @@ DirectoryPicker {
 }
 
 #picker-tree:focus {
-    border: heavy $accent;
+    border: round $accent;
 }
 
 #picker-hint {
     color: $text-muted;
-    height: 1;
+    height: auto;
     margin-top: 1;
 }
 
@@ -158,9 +159,10 @@ DirectoryPicker {
 
 /* --- Processing screen --- */
 
-#processing-title {
+#processing-title,
+#report-title {
     text-style: bold;
-    color: $accent;
+    color: $primary;
     margin-bottom: 1;
 }
 
@@ -180,17 +182,19 @@ DirectoryPicker {
 }
 
 #metric-percent {
-    color: $accent;
+    color: $primary;
     text-style: bold;
 }
 
-#processing-table {
+#processing-table,
+#report-table {
     height: 1fr;
     min-height: 5;
 }
 
-#processing-table:focus {
-    border: heavy $accent;
+#processing-table:focus,
+#report-table:focus {
+    border: tall $accent;
 }
 
 #cancel-button {
@@ -200,9 +204,10 @@ DirectoryPicker {
 
 /* --- Report screen --- */
 
-#report-title {
-    text-style: bold;
-    color: $accent;
+#report-headline {
+    color: $text;
+    width: 100%;
+    height: auto;
     margin-bottom: 1;
 }
 
@@ -241,18 +246,10 @@ DirectoryPicker {
     content-align: center middle;
 }
 
-#report-table {
-    height: 1fr;
-    min-height: 5;
-}
-
-#report-table:focus {
-    border: heavy $accent;
-}
-
 #detail-preview {
     width: 100%;
-    height: 3;
+    height: auto;
+    min-height: 3;
     border: round $surface-lighten-1;
     padding: 0 1;
     margin-top: 1;

@@ -22,28 +22,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.11"
-          cache: "pip"
+          enable-cache: true
 
-      - name: Install dependencies and build tools
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" build twine
+      - name: Install dependencies
+        run: uv sync --all-extras --locked
 
       - name: Run test suite
-        run: |
-          pytest
+        run: uv run pytest
 
       - name: Build distribution packages
-        run: |
-          python -m build
+        run: uv build
 
       - name: Verify package metadata
-        run: |
-          twine check --strict dist/*
+        run: uvx twine check --strict dist/*
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

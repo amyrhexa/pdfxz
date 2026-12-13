@@ -1,10 +1,8 @@
 """Input discovery and validation.
 
-The scanner has no knowledge of Ghostscript or compression - it only
-answers two questions:
-
-1. Which files look like PDF candidates?
-2. Is this particular file actually a valid, readable PDF?
+The scanner has no knowledge of Ghostscript or compression. It answers two
+questions: which files look like PDF candidates, and is this particular
+file really a readable PDF?
 """
 
 from __future__ import annotations
@@ -15,7 +13,6 @@ from pathlib import Path
 
 PDF_MAGIC = b"%PDF-"
 _HEADER_SCAN_LIMIT = 1024
-_BOM_AND_WHITESPACE = b"\xef\xbb\xbf \t\r\n"
 
 
 @dataclass(slots=True)
@@ -27,11 +24,11 @@ class ValidationResult:
 
 
 def validate_pdf(path: Path) -> ValidationResult:
-    """Validate that `path` exists, is a readable regular file, and begins
-    with the PDF signature.
+    """Check that ``path`` is a readable regular file containing a PDF header.
 
-    A UTF-8 BOM and leading whitespace are tolerated before the signature.
-    Extension is not trusted on its own - the magic header is always checked.
+    Like most PDF readers, the ``%PDF-`` marker may appear anywhere in the
+    first 1024 bytes (some producers prepend a BOM, whitespace or junk).
+    The extension is never trusted on its own.
     """
     if not path.exists():
         return ValidationResult(False, f"File does not exist: {path}")
@@ -53,23 +50,20 @@ def validate_pdf(path: Path) -> ValidationResult:
     except OSError as exc:
         return ValidationResult(False, f"Could not read file: {exc}")
 
-    cleaned_header = header.lstrip(_BOM_AND_WHITESPACE)
-
-    if not cleaned_header.startswith(PDF_MAGIC):
+    if PDF_MAGIC not in header:
         return ValidationResult(
             False,
-            f"'{path.name}' is not a valid PDF file (missing %PDF- signature).",
+            f"'{path.name}' doesn't look like a real PDF (missing %PDF- header).",
         )
 
     return ValidationResult(True)
 
 
 def discover_pdfs(root: Path, recursive: bool = False) -> list[Path]:
-    """Discover candidate PDF files under `root`.
+    """Discover candidate PDF files under ``root`` (extension-based, sorted).
 
-    Discovery is extension-based only; full signature validation happens
-    separately via `validate_pdf`, so invalid files are reported per-file
-    downstream rather than silently dropped during discovery.
+    Signature validation happens later via `validate_pdf`, so fake PDFs are
+    reported per file instead of being silently dropped.
     """
     if root.is_file():
         return [root] if root.suffix.lower() == ".pdf" else []

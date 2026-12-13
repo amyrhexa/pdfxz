@@ -1,8 +1,6 @@
 """Typed data models shared across pdfxz.
 
-Kept dependency-free (no Textual, no subprocess) so they can be imported
-by every layer - scanner, compressor, CLI, and TUI - without pulling in
-unrelated machinery.
+Dependency-free (no Textual, no subprocess) so every layer can import them.
 """
 
 from __future__ import annotations
@@ -24,7 +22,7 @@ class CompressionStatus(str, Enum):
 
     @property
     def is_completed(self) -> bool:
-        """True if Ghostscript actually ran and produced output."""
+        """True if Ghostscript actually ran and produced a usable output."""
         return self in (
             CompressionStatus.SUCCESS,
             CompressionStatus.UNCHANGED,
@@ -34,19 +32,28 @@ class CompressionStatus(str, Enum):
 
 @dataclass(slots=True)
 class CompressionResult:
-    """Structured outcome for a single input file."""
+    """Structured outcome for a single input file.
+
+    ``original_size`` is ``None`` when the size was never measured (for
+    example a job that was cancelled before it started), so UIs can show
+    "--" instead of a misleading "0 MB".
+    """
 
     input_path: Path
     output_path: Path | None
     status: CompressionStatus
-    original_size: int = 0
+    original_size: int | None = None
     compressed_size: int | None = None
     elapsed_seconds: float = 0.0
     error: str | None = None
 
     @property
+    def has_sizes(self) -> bool:
+        return self.original_size is not None and self.compressed_size is not None
+
+    @property
     def saved_bytes(self) -> int:
-        if self.compressed_size is None:
+        if self.original_size is None or self.compressed_size is None:
             return 0
 
         return self.original_size - self.compressed_size
@@ -60,8 +67,12 @@ class CompressionResult:
 
     @property
     def ratio(self) -> float | None:
-        """Compression ratio as original:compressed, or None if invalid/uncompressed."""
-        if self.compressed_size is None or self.compressed_size <= 0:
+        """Compression ratio as original:compressed, or None if not applicable."""
+        if (
+            self.original_size is None
+            or self.compressed_size is None
+            or self.compressed_size <= 0
+        ):
             return None
 
         return self.original_size / self.compressed_size
@@ -69,11 +80,20 @@ class CompressionResult:
 
 @dataclass(slots=True)
 class BatchResult:
-    """Aggregate outcome for a batch of input files."""
+    """Aggregate outcome for a batch of input files.
+
+    Size totals only cover files that were actually measured on both sides
+    (``has_sizes``). That keeps ``original_size - compressed_size ==
+    saved_bytes`` true even when some files failed, were skipped or were
+    cancelled.
+    """
 
     results: list[CompressionResult] = field(default_factory=list)
     elapsed_seconds: float = 0.0
     cancelled: bool = False
+
+    def _count(self, status: CompressionStatus) -> int:
+        return sum(1 for result in self.results if result.status == status)
 
     @property
     def total(self) -> int:
@@ -86,68 +106,49 @@ class BatchResult:
 
     @property
     def succeeded(self) -> int:
-        """Files that were successfully reduced in size (SUCCESS only)."""
-        return sum(
-            1 for result in self.results if result.status == CompressionStatus.SUCCESS
-        )
+        """Files that actually got smaller."""
+        return self._count(CompressionStatus.SUCCESS)
 
     @property
     def unchanged(self) -> int:
-        """Files where output size equaled input size."""
-        return sum(
-            1 for result in self.results if result.status == CompressionStatus.UNCHANGED
-        )
+        return self._count(CompressionStatus.UNCHANGED)
 
     @property
     def larger(self) -> int:
-        """Files where output size exceeded input size."""
-        return sum(
-            1 for result in self.results if result.status == CompressionStatus.LARGER
-        )
-
-    @property
-    def successful(self) -> int:
-        """Deprecated alias for `completed`."""
-        return self.completed
+        return self._count(CompressionStatus.LARGER)
 
     @property
     def failed(self) -> int:
-        return sum(
-            1 for result in self.results if result.status == CompressionStatus.FAILED
-        )
+        return self._count(CompressionStatus.FAILED)
 
     @property
     def skipped(self) -> int:
-        return sum(
-            1 for result in self.results if result.status == CompressionStatus.SKIPPED
-        )
+        return self._count(CompressionStatus.SKIPPED)
 
     @property
     def cancelled_count(self) -> int:
-        return sum(
-            1 for result in self.results if result.status == CompressionStatus.CANCELLED
-        )
+        return self._count(CompressionStatus.CANCELLED)
+
+    @property
+    def problems(self) -> int:
+        """Files that failed or were skipped."""
+        return self.failed + self.skipped
 
     @property
     def original_size(self) -> int:
         return sum(
-            result.original_size
-            for result in self.results
-            if result.original_size is not None
+            result.original_size or 0 for result in self.results if result.has_sizes
         )
 
     @property
     def compressed_size(self) -> int:
         return sum(
-            result.compressed_size
-            for result in self.results
-            if result.compressed_size is not None
+            result.compressed_size or 0 for result in self.results if result.has_sizes
         )
 
     @property
     def saved_bytes(self) -> int:
-        """Sum of actual saved bytes across completed files; avoids ghost savings on failures."""
-        return sum(result.saved_bytes for result in self.results)
+        return self.original_size - self.compressed_size
 
     @property
     def reduction_percent(self) -> float:
@@ -158,11 +159,9 @@ class BatchResult:
 
     @property
     def largest_saving(self) -> CompressionResult | None:
-        completed_results = [
-            result for result in self.results if result.compressed_size is not None
-        ]
+        measured = [result for result in self.results if result.has_sizes]
 
-        if not completed_results:
+        if not measured:
             return None
 
-        return max(completed_results, key=lambda result: result.saved_bytes)
+        return max(measured, key=lambda result: result.saved_bytes)

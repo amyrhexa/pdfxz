@@ -1,8 +1,54 @@
-<!-- markdownlint-disable MD024 -->
-
 # Changelog
 
-All notable changes to this project are documented in this file.
+## [1.1.0]
+
+### Fixed
+
+- **Folder mode without `-p`:** `pdfxz ./papers` and `pdfxz ./papers -o ./new` used to
+  fail every file when the output folder didn't exist. Output folders are now created
+  automatically (`-p/--parents` is still accepted but no longer needed).
+- **TUI single file + new destination folder:** a typed destination that didn't exist
+  was treated as the output _file_ name (creating a file with no `.pdf`). It is now
+  always a folder. On the CLI, a non-existent path that doesn't end in `.pdf` is also
+  treated as a folder.
+- **`--overwrite` no longer destroys the previous output** when compression fails, is
+  cancelled or times out.
+- **Truly atomic output:** Ghostscript writes to a hidden temp file that is validated
+  and only then moved into place. Crashes or Ctrl+C leave no partial files.
+- **Batch totals:** original/compressed/saved sizes and the reduction percentage now
+  cover only files that were actually measured, so the numbers always add up.
+- **Status wording:** "got bigger" results are labelled correctly everywhere; skipped or
+  stopped files show "--" instead of "0.00 MB".
+- **Stop button:** the message is accurate (the current file is stopped immediately)
+  and no longer disappears after a second.
+- **Parallel safety:** progress events carry the job index, so row updates stay correct
+  regardless of completion order.
+- **Output names containing `%`** (for example `50% done.pdf` or a `100%` folder) now work.
+- **Two inputs mapping to one output** (for example `a.pdf` and `a.PDF` on a
+  case-insensitive disk) are detected and renamed (TUI) or reported (CLI).
+- **Quitting mid-batch** no longer leaves Ghostscript running in the background.
+- **TUI display corruption:** log messages are never written to the terminal in the TUI
+  (`--debug` writes `pdfxz.log` to the config folder).
+- **PDF header check** now accepts the `%PDF-` marker anywhere in the first 1 KB, like
+  common PDF readers.
+- Invalid `PDFXZ_GS_PATH` now logs a warning instead of silently falling back.
+- Minimum Textual version raised to the tested 8.2.8 (older releases lack the theme API).
+
+### Added
+
+- `--timeout SECONDS` (default 1800, `0` = no limit); the old fixed 10-minute limit was
+  not configurable.
+- 8 new colour themes (`pdfxz-aurora` is the new default) on top of Textual's built-ins;
+  press **Ctrl+T** to cycle, or use the command palette.
+- Friendlier TUI wording, a description under the quality slider, and a clearer results
+  screen.
+- GitHub Actions CI across Python 3.10-3.13 using `uv sync --locked`.
+
+### Changed
+
+- Version is single-sourced from `pdfxz.__version__`.
+- Project is managed with uv (`uv.lock`).
+- `ProgressCallback` now receives a `ProgressEvent` (result, job index, done, total).
 
 ## [1.0.0]
 
@@ -31,7 +77,7 @@ All notable changes to this project are documented in this file.
 - Restored `ConfigScreen` compress button and validation state when returning from `ReportScreen` via "New batch".
 - Resolved all type-checking issues (DOM binding variance, `DirEntry` string path extraction, and widget attribute queries).
 
-## [1.0.0]
+## [0.3.0]
 
 ### Added
 

@@ -1,12 +1,8 @@
-"""Batch orchestration and shared batch planning.
+"""Batch planning and orchestration shared by the CLI and the TUI.
 
-`BatchRunner` sits between the scanner/compressor and any UI. It has no
-Textual imports and no `print()` calls - the CLI drives it synchronously
-in the main thread, and the TUI drives it inside a Textual worker thread,
-but both call exactly the same code.
-
-This module also contains `build_batch_jobs()`, the shared planning entry
-point used by both CLI and TUI.
+`BatchRunner` has no Textual imports and no ``print()`` calls. The CLI drives
+it from the main thread and the TUI from a worker thread, but both call
+exactly the same code.
 """
 
 from __future__ import annotations
@@ -32,11 +28,9 @@ from .utils import (
 
 logger = logging.getLogger("pdfxz.workers")
 
-ProgressCallback = Callable[[CompressionResult, int, int], None]
-
 
 class BatchPlanError(RuntimeError):
-    """Raised when CLI/TUI batch planning fails in a user-facing way."""
+    """Raised when batch planning fails in a user-facing way."""
 
 
 @dataclass(slots=True)
@@ -47,62 +41,85 @@ class BatchJob:
     output_path: Path
 
 
+@dataclass(slots=True)
+class ProgressEvent:
+    """Reported after every finished job.
+
+    ``job_index`` is the job's position in the original list (0-based), which
+    stays correct even when jobs finish out of order in parallel mode.
+    ``done`` counts finished jobs so far (1-based) and ``total`` is the batch size.
+    """
+
+    result: CompressionResult
+    job_index: int
+    done: int
+    total: int
+
+
+ProgressCallback = Callable[[ProgressEvent], None]
+
+
 def build_batch_jobs(
     input_path: Path,
     output_arg: Path | None,
     *,
     recursive: bool,
     uniquify: bool = False,
+    output_is_directory: bool = False,
 ) -> list[BatchJob]:
-    """Build compression jobs for either single-file or directory mode.
+    """Build compression jobs for single-file or directory mode.
 
-    This is the shared planning logic for CLI and TUI.
-
-    - Single file: one job; refuses identical input and output targets.
-    - Directory: discover PDFs, preserve relative directory structure.
-    - Both recursive and non-recursive directory scans refuse output roots
-      that equal or nest inside the input root to prevent re-discovery cycles.
-    - `uniquify=True` is used by the TUI to avoid overwriting outputs.
+    - Single file: one job; identical input and output are refused.
+    - Directory: discover PDFs and mirror the relative folder structure. The
+      output root may not equal or sit inside the input root.
+    - ``uniquify=True`` (TUI) picks free names instead of failing on clashes.
+      Without it (CLI) two inputs that would write to the same output make
+      planning fail, and existing outputs are reported per file.
+    - ``output_is_directory=True`` (TUI) always treats ``output_arg`` as a folder.
     """
     input_path = Path(input_path).expanduser()
     output_arg = Path(output_arg).expanduser() if output_arg else None
 
     if not input_path.exists():
-        raise BatchPlanError(f"Input path does not exist: {input_path}")
+        raise BatchPlanError(f"I can't find that path: {input_path}")
+
+    taken: set[str] = set()
 
     if input_path.is_file():
         if input_path.suffix.lower() != ".pdf":
-            raise BatchPlanError(f"Input file is not a .pdf: {input_path}")
+            raise BatchPlanError(f"That file is not a .pdf: {input_path}")
 
-        output_path = plan_single_output(input_path, output_arg)
+        output_path = plan_single_output(
+            input_path,
+            output_arg,
+            output_is_directory=output_is_directory,
+        )
 
         if is_same_path(input_path, output_path):
-            raise BatchPlanError("Output path is the same as the input path.")
+            raise BatchPlanError("The output path is the same as the input path.")
 
         if uniquify:
-            output_path = unique_output_path(output_path)
+            output_path = unique_output_path(output_path, taken)
 
         return [BatchJob(input_path=input_path, output_path=output_path)]
 
     if not input_path.is_dir():
-        raise BatchPlanError(f"Input path does not exist: {input_path}")
+        raise BatchPlanError(f"I can't find that path: {input_path}")
 
     discovered = discover_pdfs(input_path, recursive=recursive)
 
     if not discovered:
-        scope = "recursively" if recursive else "at the top level"
-        raise BatchPlanError(f"No PDF files found {scope} in: {input_path}")
+        scope = "in it or its sub-folders" if recursive else "at the top level"
+        raise BatchPlanError(f"No PDF files found {scope}: {input_path}")
 
     output_root = output_arg or (input_path.parent / f"{input_path.name}_compressed")
 
     if output_root.exists() and not output_root.is_dir():
         raise BatchPlanError(
-            "Output destination must be a directory when INPUT is a directory: "
-            f"{output_root}"
+            f"The output must be a folder when the input is a folder: {output_root}"
         )
 
-    # Collision guard applies to all directory batches (recursive and non-recursive)
-    # to avoid discovering generated PDFs as new inputs in subsequent scans.
+    # Never write results into the folder being scanned (re-discovery loops).
     try:
         resolved_input = input_path.resolve()
         resolved_output = output_root.resolve()
@@ -111,8 +128,8 @@ def build_batch_jobs(
             resolved_input
         ):
             raise BatchPlanError(
-                "Output directory must not be the same as or inside the "
-                "input directory."
+                "The output folder must not be the same as, or inside, the "
+                "input folder."
             )
     except OSError:
         pass
@@ -122,7 +139,15 @@ def build_batch_jobs(
 
     for source_path, destination_path in mapping.items():
         if uniquify:
-            destination_path = unique_output_path(destination_path)
+            destination_path = unique_output_path(destination_path, taken)
+        else:
+            key = str(destination_path).casefold()
+            if key in taken:
+                raise BatchPlanError(
+                    "Two input files would be saved to the same output file: "
+                    f"{destination_path}"
+                )
+            taken.add(key)
 
         jobs.append(BatchJob(input_path=source_path, output_path=destination_path))
 
@@ -150,7 +175,7 @@ class BatchRunner:
                 input_path=job.input_path,
                 output_path=None,
                 status=CompressionStatus.CANCELLED,
-                error="Cancelled by user.",
+                error="Stopped by you.",
             )
 
         validation = validate_pdf(job.input_path)
@@ -201,62 +226,52 @@ class BatchRunner:
         if total == 0:
             return BatchResult(results=[], elapsed_seconds=0.0, cancelled=False)
 
-        if max_workers <= 1:
-            for index, job in enumerate(jobs, start=1):
-                result = self._process_job(
-                    job,
-                    profile,
-                    overwrite=overwrite,
-                    create_parents=create_parents,
-                    cancel_event=cancel_event,
-                    timeout=timeout,
-                )
+        def process(job: BatchJob) -> CompressionResult:
+            return self._process_job(
+                job,
+                profile,
+                overwrite=overwrite,
+                create_parents=create_parents,
+                cancel_event=cancel_event,
+                timeout=timeout,
+            )
+
+        if worker_count == 1:
+            for index, job in enumerate(jobs):
+                result = process(job)
                 results.append(result)
 
                 if on_progress:
-                    on_progress(result, index, total)
+                    on_progress(ProgressEvent(result, index, index + 1, total))
         else:
             results_by_index: dict[int, CompressionResult] = {}
-            completed = 0
+            done = 0
 
             with ThreadPoolExecutor(max_workers=worker_count) as executor:
-                future_to_index = {}
-                future_to_job = {}
-
-                for index, job in enumerate(jobs, start=1):
-                    future = executor.submit(
-                        self._process_job,
-                        job,
-                        profile,
-                        overwrite=overwrite,
-                        create_parents=create_parents,
-                        cancel_event=cancel_event,
-                        timeout=timeout,
-                    )
-                    future_to_index[future] = index
-                    future_to_job[future] = job
+                future_to_index = {
+                    executor.submit(process, job): index
+                    for index, job in enumerate(jobs)
+                }
 
                 try:
                     for future in as_completed(future_to_index):
                         index = future_to_index[future]
-                        job = future_to_job[future]
 
                         try:
                             result = future.result()
                         except Exception as exc:  # noqa: BLE001
                             result = CompressionResult(
-                                input_path=job.input_path,
+                                input_path=jobs[index].input_path,
                                 output_path=None,
                                 status=CompressionStatus.FAILED,
                                 error=f"Unexpected error: {exc}",
                             )
 
                         results_by_index[index] = result
-                        completed += 1
+                        done += 1
 
                         if on_progress:
-                            on_progress(result, completed, total)
-
+                            on_progress(ProgressEvent(result, index, done, total))
                 except BaseException:
                     if cancel_event is not None:
                         cancel_event.set()
@@ -267,25 +282,19 @@ class BatchRunner:
                     raise
 
             results = [
-                results_by_index[index]
-                for index in range(1, total + 1)
-                if index in results_by_index
+                results_by_index[i] for i in range(total) if i in results_by_index
             ]
 
         elapsed = time.perf_counter() - start
-        cancelled = any(
-            result.status == CompressionStatus.CANCELLED for result in results
-        )
+        cancelled = any(r.status == CompressionStatus.CANCELLED for r in results)
 
         logger.info(
-            "Batch finished in %.2fs: %d file(s) processed, cancelled=%s",
+            "Batch finished in %.2fs: %d file(s), cancelled=%s",
             elapsed,
             total,
             cancelled,
         )
 
         return BatchResult(
-            results=results,
-            elapsed_seconds=elapsed,
-            cancelled=cancelled,
+            results=results, elapsed_seconds=elapsed, cancelled=cancelled
         )

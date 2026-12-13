@@ -1,15 +1,8 @@
 """Cross-platform utilities that don't belong to a single layer.
 
-Covers:
-
-- Ghostscript executable discovery
-- safe same-file detection
-- output-directory creation
-- default output naming
-- batch output planning (collision-safe for recursive scans)
-
-No Textual imports here - the CLI and TUI both depend on this module,
-not the other way around.
+Covers logging setup, Ghostscript discovery, safe same-file detection,
+output-directory creation and output-path planning. No Textual imports: the
+CLI and TUI both depend on this module, not the other way around.
 """
 
 from __future__ import annotations
@@ -20,18 +13,34 @@ import platform
 import shutil
 from pathlib import Path
 
+from .config import log_path
+
 logger = logging.getLogger("pdfxz")
 
 
-def configure_logging(debug: bool = False) -> None:
-    """Configure the 'pdfxz' logger.
+def configure_logging(debug: bool = False, *, tui: bool = False) -> None:
+    """Configure the ``pdfxz`` logger.
 
-    Normal runs stay quiet (WARNING+) so the TUI/CLI output isn't spammed;
-    --debug switches to verbose DEBUG logging for troubleshooting.
+    - CLI: warnings (or debug output with ``--debug``) go to stderr.
+    - TUI: nothing is ever written to the terminal because it would corrupt
+      the screen. With ``--debug`` the log goes to ``pdfxz.log`` in the config
+      directory instead.
     """
     level = logging.DEBUG if debug else logging.WARNING
+    handler: logging.Handler
 
-    handler = logging.StreamHandler()
+    if tui:
+        handler = logging.NullHandler()
+        if debug:
+            try:
+                path = log_path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                handler = logging.FileHandler(path, encoding="utf-8")
+            except OSError:
+                handler = logging.NullHandler()
+    else:
+        handler = logging.StreamHandler()
+
     handler.setFormatter(
         logging.Formatter(
             "%(asctime)s %(levelname)-8s %(name)s: %(message)s",
@@ -40,7 +49,9 @@ def configure_logging(debug: bool = False) -> None:
     )
 
     root = logging.getLogger("pdfxz")
-    root.handlers.clear()
+    for old in list(root.handlers):
+        root.removeHandler(old)
+        old.close()
     root.addHandler(handler)
     root.setLevel(level)
     root.propagate = False
@@ -52,36 +63,29 @@ def configure_logging(debug: bool = False) -> None:
 
 _CANDIDATE_NAMES_POSIX = ("gs",)
 
-# Ghostscript on Windows ships as gswin64c.exe / gswin32c.exe (console builds);
-# gswin64.exe / gswin32.exe are GUI builds and unsuitable for subprocess use.
+# gswin64c / gswin32c are the console builds; the non-"c" builds are GUI
+# builds and unsuitable for subprocess use.
 _CANDIDATE_NAMES_WINDOWS = ("gswin64c", "gswin32c", "gs")
 
 
 def _executable_or_none(candidate: str) -> str | None:
-    """Return a usable executable path for `candidate`, or None.
-
-    Prefers PATH resolution via `shutil.which`, then falls back to treating
-    the candidate as a direct filesystem path. This preserves the original
-    discovery semantics while avoiding repeated Path construction.
-    """
+    """Return a usable executable path for ``candidate``, or None."""
     found = shutil.which(candidate)
     if found is not None:
         return found
 
-    return candidate if Path(candidate).is_file() else None
+    path = Path(candidate)
+    if path.is_file() and os.access(path, os.X_OK):
+        return str(path)
+
+    return None
 
 
 def locate_ghostscript(explicit_path: str | None = None) -> str | None:
     """Find a usable Ghostscript executable.
 
-    Resolution order:
-
-    1. explicitly supplied path/name
-    2. ``PDFXZ_GS_PATH`` environment variable
-    3. platform-appropriate well-known executable names on PATH
-
-    Returns None if nothing usable is found - callers are responsible for
-    reporting that clearly.
+    Resolution order: explicit argument, ``PDFXZ_GS_PATH``, then the usual
+    executable names on PATH. Returns None if nothing usable is found.
     """
     if explicit_path:
         return _executable_or_none(explicit_path)
@@ -91,6 +95,12 @@ def locate_ghostscript(explicit_path: str | None = None) -> str | None:
         found = _executable_or_none(env_override)
         if found:
             return found
+
+        logger.warning(
+            "PDFXZ_GS_PATH is set to '%s' but it is not usable; "
+            "falling back to PATH lookup.",
+            env_override,
+        )
 
     names = (
         _CANDIDATE_NAMES_WINDOWS
@@ -112,13 +122,7 @@ def locate_ghostscript(explicit_path: str | None = None) -> str | None:
 
 
 def is_same_path(path_a: Path, path_b: Path) -> bool:
-    """Robustly determine whether two paths refer to the same filesystem object.
-
-    Prefers ``os.path.samefile`` (handles symlinks/hardlinks correctly) when
-    both paths exist, and falls back to comparing resolved paths when the
-    output does not exist yet - the common case, since output files are
-    usually created fresh.
-    """
+    """Robustly determine whether two paths refer to the same filesystem object."""
     try:
         if path_a.exists() and path_b.exists():
             return os.path.samefile(path_a, path_b)
@@ -134,10 +138,9 @@ def is_same_path(path_a: Path, path_b: Path) -> bool:
 
 
 def ensure_parent_dir(path: Path, create_parents: bool) -> None:
-    """Ensure the parent directory of `path` exists.
+    """Ensure the parent directory of ``path`` exists.
 
-    Raises OSError/FileNotFoundError with an actionable message on failure;
-    never silently swallows a directory-creation failure.
+    Raises OSError/FileNotFoundError with an actionable message on failure.
     """
     parent = path.parent
 
@@ -145,16 +148,12 @@ def ensure_parent_dir(path: Path, create_parents: bool) -> None:
         return
 
     if not create_parents:
-        raise FileNotFoundError(
-            f"Output directory does not exist: {parent}\n"
-            "Pass -p/--parents (CLI) or use the TUI, which creates missing "
-            "output folders automatically."
-        )
+        raise FileNotFoundError(f"The output folder does not exist: {parent}")
 
     try:
         parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise OSError(f"Failed to create output directory '{parent}': {exc}") from exc
+        raise OSError(f"Could not create the output folder '{parent}': {exc}") from exc
 
 
 # --------------------------------------------------------------------------
@@ -163,56 +162,78 @@ def ensure_parent_dir(path: Path, create_parents: bool) -> None:
 
 
 def default_output_name(input_path: Path) -> str:
-    """The default output filename for a given input.
-
-    Example:
-
-        paper.pdf -> paper_compressed.pdf
-    """
+    """The default output filename: ``paper.pdf`` -> ``paper_compressed.pdf``."""
     suffix = input_path.suffix or ".pdf"
     return f"{input_path.stem}_compressed{suffix}"
 
 
-def plan_single_output(input_path: Path, output: Path | None) -> Path:
+def looks_like_directory(path: Path) -> bool:
+    """Whether an output argument should be treated as a folder.
+
+    An existing directory always is. A path that doesn't exist yet is treated
+    as a folder unless it ends in ``.pdf`` (then it is the exact target file).
+    """
+    if path.is_dir():
+        return True
+
+    return not path.exists() and path.suffix.lower() != ".pdf"
+
+
+def plan_single_output(
+    input_path: Path,
+    output: Path | None,
+    *,
+    output_is_directory: bool = False,
+) -> Path:
     """Resolve the output path for single-file mode.
 
-    If no output was given, use the default sibling name. If the given
-    output is an existing directory, place the default-named file inside
-    it. Otherwise the given output is treated as the exact target file.
+    - No output given: a ``*_compressed.pdf`` sibling of the input.
+    - Output is (or should be treated as) a folder: default-named file inside.
+    - Otherwise the output is the exact target file.
+
+    ``output_is_directory=True`` is used by the TUI, whose output field is
+    always a folder.
     """
     if output is None:
         return input_path.with_name(default_output_name(input_path))
 
-    if output.is_dir():
+    if output_is_directory or looks_like_directory(output):
         return output / default_output_name(input_path)
 
     return output
 
 
-def unique_output_path(path: Path) -> Path:
-    """Return `path` unchanged if it doesn't exist, otherwise a free sibling path.
+def _key(path: Path) -> str:
+    return os.path.normcase(str(path)).casefold()
 
-    Example:
 
-        paper_compressed.pdf
-        -> paper_compressed (2).pdf
-        -> paper_compressed (3).pdf
-        ...
+def unique_output_path(path: Path, taken: set[str] | None = None) -> Path:
+    """Return ``path`` if it is free, otherwise a free sibling like ``name (2).pdf``.
 
-    This is how the TUI resolves output collisions automatically.
+    ``taken`` holds case-folded paths already planned in the same batch, so
+    two inputs can never be planned onto the same output (this matters on
+    case-insensitive file systems, where ``a.pdf`` and ``a.PDF`` collide).
+    The chosen path is added to ``taken``.
     """
-    if not path.exists():
-        return path
+    taken = taken if taken is not None else set()
 
-    parent, stem, suffix = path.parent, path.stem, path.suffix
-    counter = 2
+    def is_free(candidate: Path) -> bool:
+        return not candidate.exists() and _key(candidate) not in taken
 
-    while True:
-        candidate = parent / f"{stem} ({counter}){suffix}"
-        if not candidate.exists():
-            return candidate
+    chosen = path
+    if not is_free(chosen):
+        parent, stem, suffix = path.parent, path.stem, path.suffix
+        counter = 2
 
-        counter += 1
+        while True:
+            chosen = parent / f"{stem} ({counter}){suffix}"
+            if is_free(chosen):
+                break
+
+            counter += 1
+
+    taken.add(_key(chosen))
+    return chosen
 
 
 def plan_batch_outputs(
@@ -220,13 +241,10 @@ def plan_batch_outputs(
     source_root: Path,
     output_root: Path,
 ) -> dict[Path, Path]:
-    """Map each discovered input file to a collision-safe output path.
+    """Map each discovered input file to an output path.
 
-    Recursive directory scans can surface same-named files from different
-    subdirectories (e.g. ``a/report.pdf`` and ``b/report.pdf``). To avoid
-    silently overwriting one with the other, the output mirrors the input's
-    directory structure relative to `source_root` underneath `output_root`,
-    rather than flattening everything into one directory.
+    The output mirrors the input's folder structure relative to
+    ``source_root``, so ``a/report.pdf`` and ``b/report.pdf`` never collide.
     """
     mapping: dict[Path, Path] = {}
 

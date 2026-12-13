@@ -1,10 +1,8 @@
-"""Pure formatting and calculation helpers.
-
-Deliberately dependency-free and side-effect-free so they are trivial to
-unit test. No Path, subprocess, or Textual imports belong in this module.
-"""
+"""Pure formatting and calculation helpers (no Path, subprocess or Textual)."""
 
 from __future__ import annotations
+
+from .models import CompressionStatus
 
 _UNITS = ("B", "KB", "MB", "GB", "TB", "PB")
 
@@ -49,39 +47,25 @@ def reduction_percent(original: int, compressed: int) -> float:
 def format_mb(num_bytes: int, decimals: int = 2) -> str:
     """Render a byte count in megabytes only, e.g. ``78.30 MB``.
 
-    Unlike `format_bytes`, this never switches units (B/KB/GB/...). The TUI
-    uses this exclusively so file sizes stay visually consistent and easy
-    to scan down a column; the CLI keeps `format_bytes` for its report,
-    where auto-scaling units suit a plain-text summary better.
+    The TUI uses this exclusively so sizes stay easy to scan down a column.
     """
     mb = num_bytes / (1024 * 1024)
     return f"{mb:.{decimals}f} MB"
 
 
 def truncate_filename(name: str, max_length: int = 28) -> str:
-    """Shorten a filename to at most `max_length` characters.
-
-    Example:
-
-        very_long_filename_from_a_scanner.pdf -> very_long_filename_from_a...
-    """
+    """Shorten a filename to at most ``max_length`` characters with an ellipsis."""
     if len(name) <= max_length:
         return name
 
     if max_length <= 1:
         return name[:max_length]
 
-    return name[: max_length - 1] + "…"
+    return name[: max_length - 1] + "\u2026"
 
 
 def format_size_change(original: int, compressed: int) -> str:
-    """Human-readable size delta.
-
-    Examples:
-
-        -78.30 MB (-68.16%)
-        +4.22 MB (+12.51%)
-    """
+    """Human-readable size delta, e.g. ``-78.30 MB (-68.16%)``."""
     size_delta = original - compressed
     reduction_pct = reduction_percent(original, compressed)
 
@@ -92,3 +76,25 @@ def format_size_change(original: int, compressed: int) -> str:
         return f"+{format_bytes(-size_delta)} (+{-reduction_pct:.2f}%)"
 
     return "0 B (0.00%)"
+
+
+# Friendly, single-source-of-truth wording for every outcome. The second value
+# is a Rich/Textual style used by the TUI.
+STATUS_LABELS: dict[CompressionStatus, tuple[str, str]] = {
+    CompressionStatus.SUCCESS: ("Shrunk", "green bold"),
+    CompressionStatus.UNCHANGED: ("Same size", "cyan"),
+    CompressionStatus.LARGER: ("Got bigger", "magenta"),
+    CompressionStatus.SKIPPED: ("Skipped", "yellow"),
+    CompressionStatus.FAILED: ("Problem", "red bold"),
+    CompressionStatus.CANCELLED: ("Stopped", "dim"),
+}
+
+
+def status_label(status: CompressionStatus) -> str:
+    """Friendly one- or two-word label for a status."""
+    return STATUS_LABELS[status][0]
+
+
+def status_style(status: CompressionStatus) -> str:
+    """Rich style name matching `status_label`."""
+    return STATUS_LABELS[status][1]

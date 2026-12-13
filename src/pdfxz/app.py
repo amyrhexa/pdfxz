@@ -1,17 +1,17 @@
-"""The interactive Textual TUI."""
+"""The friendly interactive Textual TUI."""
 
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import ClassVar
 
 from rich.text import Text
 from textual import events, work
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
@@ -30,44 +30,53 @@ from textual.widgets import (
 )
 from textual.widgets.data_table import RowKey
 
-from .compressor import PDFCompressor
+from .compressor import GS_MISSING_MESSAGE, PDFCompressor
 from .config import load_theme, save_theme
 from .formatting import (
     format_duration,
     format_mb,
+    status_label,
+    status_style,
     truncate_filename,
 )
 from .models import BatchResult, CompressionResult, CompressionStatus
-from .profiles import DEFAULT_QUALITY, QUALITY_PROFILES, get_profile
+from .profiles import DEFAULT_QUALITY, QUALITY_ORDER, QUALITY_PROFILES, get_profile
+from .themes import DEFAULT_THEME, PDFXZ_THEMES
 from .workers import (
     BatchJob,
     BatchPlanError,
     BatchRunner,
+    ProgressEvent,
     build_batch_jobs,
 )
 
 logger = logging.getLogger("pdfxz.app")
 
 _FILENAME_COLUMN_WIDTH = 30
-_TITLE_TEXT = "P D F X Z"
 _VALIDATION_DEBOUNCE_SECONDS = 0.25
+_HIDDEN_THEMES = {"ansi-dark", "ansi-light"}
+
+
+def _note(text: str, style: str = "") -> Text:
+    """Plain (non-markup) text, so paths containing ``[`` can't break rendering."""
+    return Text(text, style=style)
 
 
 class QualitySlider(Static, can_focus=True):
-    """A compact, volume-control-style widget for picking a compression profile."""
+    """A compact, volume-control-style widget for picking a compression level."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        ("left", "decrease", "Less"),
-        ("right", "increase", "More"),
-        ("home", "minimum", "Min"),
-        ("end", "maximum", "Max"),
+        ("left", "decrease", "Gentler"),
+        ("right", "increase", "Stronger"),
+        ("home", "minimum", "Gentlest"),
+        ("end", "maximum", "Strongest"),
     ]
-    KEYS: ClassVar[tuple[str, ...]] = tuple(QUALITY_PROFILES.keys())
+    KEYS: ClassVar[tuple[str, ...]] = QUALITY_ORDER
 
     index: reactive[int] = reactive(0)
 
     class Changed(Message):
-        """Posted whenever the selected profile changes."""
+        """Posted whenever the selected level changes."""
 
         def __init__(self, key: str) -> None:
             self.key = key
@@ -89,7 +98,7 @@ class QualitySlider(Static, can_focus=True):
         blocks = "".join(
             "\u25ae" if i <= self.index else "\u25af" for i in range(len(self.KEYS))
         )
-        self.update(f"{blocks}  {profile.label}")
+        self.update(_note(f"{blocks}  {profile.label}"))
 
     def action_decrease(self) -> None:
         self._set_index(self.index - 1)
@@ -113,12 +122,11 @@ class QualitySlider(Static, can_focus=True):
         self.focus()
         width = self.size.width
         if width > 0:
-            target_index = round((event.x / width) * (len(self.KEYS) - 1))
-            self._set_index(target_index)
+            self._set_index(round((event.x / width) * (len(self.KEYS) - 1)))
 
 
 class PDFDirectoryTree(DirectoryTree):
-    """A DirectoryTree that only shows directories and PDF files."""
+    """A DirectoryTree that only shows folders and PDF files."""
 
     def filter_paths(self, paths: Iterable[Path]) -> Iterable[Path]:
         return [
@@ -142,22 +150,22 @@ class DirectoryPicker(ModalScreen[Path | None]):
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="picker-body"):
             title = (
-                "Select a PDF file or folder"
+                "Choose a PDF or a folder"
                 if self.select_files
-                else "Select a destination folder"
+                else "Choose where the new files should go"
             )
             yield Static(title, id="picker-title")
             yield PDFDirectoryTree(str(self.start_path), id="picker-tree")
 
             hint = (
-                "enter: choose    u: use folder    esc: cancel"
+                "Enter: pick a PDF   U: use the highlighted folder   Esc: cancel"
                 if self.select_files
-                else "enter: open folder    u: use folder    esc: cancel"
+                else "Enter: open a folder   U: use the highlighted folder   Esc: cancel"
             )
             yield Static(hint, id="picker-hint")
 
         with Horizontal(id="picker-actions"):
-            yield Button("Use this folder", id="use-folder-button")
+            yield Button("Use this folder", id="use-folder-button", variant="primary")
             yield Button("Cancel", id="picker-cancel-button")
 
     def on_mount(self) -> None:
@@ -173,11 +181,10 @@ class DirectoryPicker(ModalScreen[Path | None]):
                 self.dismiss(path)
             else:
                 self.query_one("#picker-hint", Static).update(
-                    "[red]Only PDF files can be selected as input.[/red]"
+                    _note("Only PDF files can be chosen here.", "red")
                 )
-        else:
-            if path.is_file():
-                self.dismiss(path.parent)
+        elif path.is_file():
+            self.dismiss(path.parent)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "use-folder-button":
@@ -189,8 +196,7 @@ class DirectoryPicker(ModalScreen[Path | None]):
         self.dismiss(None)
 
     def action_use_folder(self) -> None:
-        tree = self.query_one(PDFDirectoryTree)
-        node = tree.cursor_node
+        node = self.query_one(PDFDirectoryTree).cursor_node
 
         if node is None or node.data is None:
             self.dismiss(self.start_path)
@@ -205,14 +211,11 @@ class DirectoryPicker(ModalScreen[Path | None]):
             self.dismiss(self.start_path)
             return
 
-        if path.is_file():
-            path = path.parent
-
-        self.dismiss(path)
+        self.dismiss(path.parent if path.is_file() else path)
 
 
 class ConfigScreen(Screen):
-    """Screen 1: input, output, and compression settings."""
+    """Screen 1: what to shrink, where to save it, and how small."""
 
     BINDINGS: ClassVar[list[BindingType]] = [("q", "quit_app", "Quit")]
 
@@ -224,40 +227,55 @@ class ConfigScreen(Screen):
         yield Header(show_clock=False)
 
         with VerticalScroll(id="config-body"):
-            yield Static(_TITLE_TEXT, id="title")
-            yield Static("PDF Compression Utility", id="subtitle")
+            yield Static("P D F X Z", id="title")
+            yield Static(
+                "Make your PDFs smaller \u2014 safely. Your originals are never touched.",
+                id="subtitle",
+            )
 
-            yield Static("INPUT", classes="field-label")
+            yield Static("1 \u00b7 WHAT SHOULD I SHRINK?", classes="field-label")
             with Horizontal(classes="field-row"):
-                yield Input(placeholder="PDF file or folder…", id="input-field")
+                yield Input(
+                    placeholder="Paste a PDF or folder path, or press Browse\u2026",
+                    id="input-field",
+                )
                 yield Button(
-                    "Browse…",
+                    "Browse\u2026",
                     id="browse-input-button",
                     classes="browse-button",
                 )
             yield Static(
-                "Note: Folder selection always scans recursively.",
+                "Folders are searched including their sub-folders.",
                 classes="field-hint",
             )
 
-            yield Static("OUTPUT", classes="field-label")
+            yield Static(
+                "2 \u00b7 WHERE SHOULD THE NEW FILES GO?", classes="field-label"
+            )
             with Horizontal(classes="field-row"):
                 yield Input(
-                    placeholder="Destination folder (optional)…",
+                    placeholder="Optional \u2014 a folder (it's created if needed)",
                     id="output-field",
                 )
                 yield Button(
-                    "Browse…",
+                    "Browse\u2026",
                     id="browse-output-button",
                     classes="browse-button",
                 )
+            yield Static(
+                "Leave empty to save a \u201c_compressed\u201d copy next to the original.",
+                classes="field-hint",
+            )
 
-            yield Static("QUALITY", classes="field-label")
+            yield Static(
+                "3 \u00b7 HOW SMALL?  (\u2190 \u2192 to change)", classes="field-label"
+            )
             yield QualitySlider(id="quality-slider")
+            yield Static("", id="quality-description")
 
             yield Static("", id="validation-message")
             yield Button(
-                "Compress PDFs",
+                "Shrink my PDFs",
                 id="compress-button",
                 variant="primary",
                 disabled=True,
@@ -270,21 +288,26 @@ class ConfigScreen(Screen):
         self._validate_timer = None
         self._preparing = False
         self.query_one("#input-field", Input).focus()
+        self._show_quality_description(DEFAULT_QUALITY)
 
         if not self._compressor.is_available():
-            logger.warning(
-                "Ghostscript not found on PATH; compression is disabled "
-                "until it's installed."
-            )
+            logger.warning("Ghostscript not found; compression is disabled.")
             self.query_one("#validation-message", Static).update(
-                "[red]Ghostscript was not found on PATH. "
-                "Install it before compressing.[/red]"
+                _note(GS_MISSING_MESSAGE, "red")
             )
 
     def on_screen_resume(self) -> None:
-        """Ensure button and validation states are refreshed when returning to screen."""
+        """Refresh button and message state when coming back to this screen."""
         self._preparing = False
         self._validate()
+
+    def _show_quality_description(self, key: str) -> None:
+        self.query_one("#quality-description", Static).update(
+            _note(QUALITY_PROFILES[key].description)
+        )
+
+    def on_quality_slider_changed(self, event: QualitySlider.Changed) -> None:
+        self._show_quality_description(event.key)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if self._validate_timer is not None:
@@ -302,11 +325,7 @@ class ConfigScreen(Screen):
 
         compressor = self._compressor or PDFCompressor()
 
-        if self._preparing:
-            button.disabled = True
-            return False
-
-        if not compressor.is_available():
+        if self._preparing or not compressor.is_available():
             button.disabled = True
             return False
 
@@ -318,16 +337,26 @@ class ConfigScreen(Screen):
         path = Path(input_text).expanduser()
 
         if not path.exists():
-            message.update(f"[red]Input does not exist: {path}[/red]")
+            message.update(
+                _note(
+                    f"I can't find \u201c{path}\u201d. Is the path spelled right?",
+                    "red",
+                )
+            )
             button.disabled = True
             return False
 
         if path.is_file() and path.suffix.lower() != ".pdf":
-            message.update("[red]Input file must be a .pdf[/red]")
+            message.update(
+                _note(
+                    "That file isn't a PDF \u2014 choose a .pdf file or a folder.",
+                    "red",
+                )
+            )
             button.disabled = True
             return False
 
-        message.update("")
+        message.update(_note("Ready when you are!", "green"))
         button.disabled = False
         return True
 
@@ -335,20 +364,29 @@ class ConfigScreen(Screen):
         if event.button.id == "compress-button":
             self._start_compression()
         elif event.button.id == "browse-input-button":
-            self._browse_input()
+            self._browse(
+                "#input-field", select_files=True, callback=self._on_input_picked
+            )
         elif event.button.id == "browse-output-button":
-            self._browse_output()
+            self._browse(
+                "#output-field", select_files=False, callback=self._on_output_picked
+            )
 
-    def _browse_input(self) -> None:
-        current = self.query_one("#input-field", Input).value.strip()
+    def _browse(
+        self,
+        field_id: str,
+        *,
+        select_files: bool,
+        callback: Callable[[Path | None], None],
+    ) -> None:
+        current = self.query_one(field_id, Input).value.strip()
         start = Path(current).expanduser() if current else Path.home()
 
         if not start.exists():
             start = Path.home()
 
         self.app.push_screen(
-            DirectoryPicker(start, select_files=True),
-            self._on_input_picked,
+            DirectoryPicker(start, select_files=select_files), callback
         )
 
     def _on_input_picked(self, path: Path | None) -> None:
@@ -358,23 +396,9 @@ class ConfigScreen(Screen):
         self.query_one("#input-field", Input).value = str(path)
         self._validate()
 
-    def _browse_output(self) -> None:
-        current = self.query_one("#output-field", Input).value.strip()
-        start = Path(current).expanduser() if current else Path.home()
-
-        if not start.exists():
-            start = Path.home()
-
-        self.app.push_screen(
-            DirectoryPicker(start, select_files=False),
-            self._on_output_picked,
-        )
-
     def _on_output_picked(self, path: Path | None) -> None:
-        if path is None:
-            return
-
-        self.query_one("#output-field", Input).value = str(path)
+        if path is not None:
+            self.query_one("#output-field", Input).value = str(path)
 
     def _start_compression(self) -> None:
         if not self._validate():
@@ -387,7 +411,7 @@ class ConfigScreen(Screen):
         self._preparing = True
         self.query_one("#compress-button", Button).disabled = True
         self.query_one("#validation-message", Static).update(
-            "[cyan]Scanning and planning jobs…[/cyan]"
+            _note("Looking for PDFs\u2026", "cyan")
         )
 
         self._prepare_jobs(input_text, output_text, quality)
@@ -403,15 +427,15 @@ class ConfigScreen(Screen):
                 output_path,
                 recursive=True,
                 uniquify=True,
+                output_is_directory=True,
             )
         except BatchPlanError as exc:
             self.app.call_from_thread(self._planning_failed, str(exc))
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Unexpected batch planning failure", exc_info=True)
             self.app.call_from_thread(
-                self._planning_failed,
-                f"Planning failed: {exc}",
+                self._planning_failed, f"Something went wrong while planning: {exc}"
             )
             return
 
@@ -419,8 +443,8 @@ class ConfigScreen(Screen):
 
     def _planning_failed(self, error: str) -> None:
         self._preparing = False
-        self.query_one("#validation-message", Static).update(f"[red]{error}[/red]")
-        self.query_one("#compress-button", Button).disabled = True
+        self.query_one("#validation-message", Static).update(_note(error, "red"))
+        self.query_one("#compress-button", Button).disabled = False
 
     def _planning_succeeded(self, jobs: list[BatchJob], quality: str) -> None:
         self._preparing = False
@@ -432,10 +456,10 @@ class ConfigScreen(Screen):
 
 
 class ProcessingScreen(Screen):
-    """Screen 2: live progress for a running batch. Cancellable."""
+    """Screen 2: live progress for a running batch. Can be stopped with Esc."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        ("escape", "cancel", "Cancel"),
+        ("escape", "cancel", "Stop"),
     ]
 
     def __init__(self, jobs: list[BatchJob], quality: str) -> None:
@@ -444,28 +468,27 @@ class ProcessingScreen(Screen):
         self.quality = quality
         self.cancel_event = threading.Event()
 
-        self._completed = 0
-        self._failed = 0
-        self._cancelled = 0
+        self._done = 0
         self._total_saved = 0
         self._start_time = 0.0
+        self._cancelling = False
         self._row_keys: list[RowKey] = []
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
 
         with VerticalScroll(id="processing-body"):
-            yield Static("Compressing PDFs", id="processing-title")
-            yield ProgressBar(id="batch-progress")
+            yield Static("Shrinking your PDFs\u2026", id="processing-title")
+            yield ProgressBar(id="batch-progress", show_eta=False)
 
             with Horizontal(id="metrics-row"):
                 yield Static("0%", id="metric-percent")
                 yield Static("File 0 of 0", id="metric-files")
-                yield Static("Saved: 0.00 MB", id="metric-saved")
-                yield Static("ETA: --:--", id="metric-eta")
+                yield Static("Saved so far: 0.00 MB", id="metric-saved")
+                yield Static("Time left: --:--", id="metric-eta")
 
             yield DataTable(id="processing-table")
-            yield Button("Cancel (Esc)", id="cancel-button", variant="error")
+            yield Button("Stop (Esc)", id="cancel-button", variant="error")
 
         yield Footer()
 
@@ -473,155 +496,153 @@ class ProcessingScreen(Screen):
         self._start_time = time.perf_counter()
         self.set_interval(1.0, self._tick_elapsed)
 
-        progress = self.query_one("#batch-progress", ProgressBar)
-        progress.total = len(self.jobs)
+        self.query_one("#batch-progress", ProgressBar).total = len(self.jobs)
+        self.query_one("#metric-files", Static).update(f"File 0 of {len(self.jobs)}")
 
         table = self.query_one("#processing-table", DataTable)
         table.cursor_type = "row"
         table.add_column("File", width=_FILENAME_COLUMN_WIDTH, key="file")
-        table.add_column("Status", width=12, key="status")
+        table.add_column("Status", width=14, key="status")
 
-        for job in self.jobs:
-            row_key = table.add_row(
-                truncate_filename(job.input_path.name, _FILENAME_COLUMN_WIDTH),
-                Text.from_markup("[dim]Pending[/]"),
+        for index, job in enumerate(self.jobs):
+            label = "Working\u2026" if index == 0 else "Waiting"
+            style = "cyan" if index == 0 else "dim"
+            self._row_keys.append(
+                table.add_row(
+                    truncate_filename(job.input_path.name, _FILENAME_COLUMN_WIDTH),
+                    Text(label, style=style),
+                )
             )
-            self._row_keys.append(row_key)
 
         self.run_compression()
 
+    def on_unmount(self) -> None:
+        # Leaving the screen (or quitting the app) must never leave Ghostscript running.
+        self.cancel_event.set()
+
+    def _post(self, callback: Callable[..., object], *args: object) -> None:
+        """Call into the UI thread; if the app is already gone, just stop."""
+        try:
+            self.app.call_from_thread(callback, *args)
+        except Exception:  # noqa: BLE001
+            self.cancel_event.set()
+
     def _tick_elapsed(self) -> None:
-        elapsed = time.perf_counter() - self._start_time
-        completed = self._completed + self._failed + self._cancelled
+        eta = self.query_one("#metric-eta", Static)
+
+        if self._cancelling:
+            eta.update(_note("Stopping\u2026", "yellow"))
+            return
+
         total = len(self.jobs)
-
-        eta_text = "ETA: --:--"
-
-        if 0 < completed < total:
-            avg_time = elapsed / completed
-            remaining_time = avg_time * (total - completed)
-            eta_text = f"ETA: {format_duration(remaining_time)}"
-        elif completed == total and total > 0:
-            eta_text = "ETA: 00:00"
-
-        self.query_one("#metric-eta", Static).update(eta_text)
+        if 0 < self._done < total:
+            elapsed = time.perf_counter() - self._start_time
+            eta.update(
+                f"Time left: {format_duration(elapsed / self._done * (total - self._done))}"
+            )
+        elif self._done == total and total > 0:
+            eta.update("Time left: 00:00")
 
     @work(thread=True, exclusive=True)
     def run_compression(self) -> None:
-        compressor = PDFCompressor()
-        runner = BatchRunner(compressor)
-        partial_results: list[CompressionResult] = []
+        runner = BatchRunner(PDFCompressor())
+        results: dict[int, CompressionResult] = {}
 
-        def on_progress(result: CompressionResult, index: int, total: int) -> None:
-            partial_results.append(result)
-            self.app.call_from_thread(self._update_progress, result, index, total)
+        def on_progress(event: ProgressEvent) -> None:
+            results[event.job_index] = event.result
+            self._post(self._update_progress, event)
 
         try:
-            profile = get_profile(self.quality)
             batch = runner.run(
                 self.jobs,
-                profile,
+                get_profile(self.quality),
                 overwrite=False,
                 create_parents=True,
                 on_progress=on_progress,
                 cancel_event=self.cancel_event,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.exception("Unexpected error during batch compression")
-            elapsed = time.perf_counter() - self._start_time
-            completed_count = len(partial_results)
+            message = str(exc) or type(exc).__name__
 
-            for idx, job in enumerate(self.jobs[completed_count:]):
-                if self.cancel_event.is_set() and idx > 0:
-                    status = CompressionStatus.CANCELLED
-                    err = "Cancelled by user."
+            for index, job in enumerate(self.jobs):
+                if index in results:
+                    continue
+
+                if self.cancel_event.is_set():
+                    status, error = CompressionStatus.CANCELLED, "Stopped by you."
                 else:
-                    status = CompressionStatus.FAILED
-                    err = (
-                        f"Worker error: {exc}"
-                        if str(exc)
-                        else f"Worker error: {type(exc).__name__}"
+                    status, error = (
+                        CompressionStatus.FAILED,
+                        f"Unexpected error: {message}",
                     )
 
-                partial_results.append(
-                    CompressionResult(
-                        input_path=job.input_path,
-                        output_path=job.output_path,
-                        status=status,
-                        error=err,
-                    )
+                results[index] = CompressionResult(
+                    input_path=job.input_path,
+                    output_path=job.output_path,
+                    status=status,
+                    error=error,
                 )
 
             batch = BatchResult(
-                results=partial_results,
-                elapsed_seconds=elapsed,
+                results=[results[i] for i in range(len(self.jobs))],
+                elapsed_seconds=time.perf_counter() - self._start_time,
                 cancelled=self.cancel_event.is_set(),
             )
-            self.app.call_from_thread(
-                self.app.notify,
-                f"Batch execution error: {exc}",
-                severity="error",
+            self._post(
+                lambda: self.app.notify(
+                    f"Something went wrong: {message}", severity="error"
+                )
             )
 
-        self.app.call_from_thread(self._finish, batch)
+        self._post(self._finish, batch)
 
-    def _update_progress(
-        self,
-        result: CompressionResult,
-        index: int,
-        total: int,
-    ) -> None:
-        progress = self.query_one("#batch-progress", ProgressBar)
-        progress.advance()
+    def _update_progress(self, event: ProgressEvent) -> None:
+        result, total = event.result, event.total
+        self._done = event.done
+        self.query_one("#batch-progress", ProgressBar).advance()
 
-        if result.status == CompressionStatus.CANCELLED:
-            self._cancelled += 1
-            status_text = Text.from_markup("[yellow]Cancelled[/]")
-        elif result.status.is_completed:
-            self._completed += 1
+        if result.status.is_completed:
             self._total_saved += result.saved_bytes
 
-            if result.status == CompressionStatus.SUCCESS:
-                status_text = Text.from_markup("[green bold]OK[/]")
-            else:
-                status_text = Text.from_markup("[cyan]Unchanged[/]")
-        else:
-            self._failed += 1
-
-            if result.status == CompressionStatus.FAILED:
-                status_text = Text.from_markup("[red bold]FAILED[/]")
-            else:
-                status_text = Text.from_markup("[yellow]SKIPPED[/]")
-
-        percent = int((index / total) * 100) if total > 0 else 0
-        self.query_one("#metric-percent", Static).update(f"{percent}%")
-        self.query_one("#metric-files", Static).update(f"File {index} of {total}")
-
-        saved_mb = self._total_saved / (1024 * 1024)
-        self.query_one("#metric-saved", Static).update(f"Saved: {saved_mb:.2f} MB")
-
         table = self.query_one("#processing-table", DataTable)
-        row_key = self._row_keys[index - 1]
-        table.update_cell(row_key, "status", status_text)
+        table.update_cell(
+            self._row_keys[event.job_index],
+            "status",
+            Text(status_label(result.status), style=status_style(result.status)),
+        )
 
-        if index < total:
-            table.move_cursor(row=index)
+        # The TUI runs jobs one at a time, so the next row is the one in progress.
+        next_index = event.job_index + 1
+        if next_index < total and not self._cancelling:
+            table.update_cell(
+                self._row_keys[next_index],
+                "status",
+                Text("Working\u2026", style="cyan"),
+            )
+            table.move_cursor(row=next_index)
+
+        self.query_one("#metric-percent", Static).update(
+            f"{int(event.done / total * 100) if total else 0}%"
+        )
+        self.query_one("#metric-files", Static).update(f"File {event.done} of {total}")
+        self.query_one("#metric-saved", Static).update(
+            f"Saved so far: {format_mb(self._total_saved)}"
+        )
 
     def _finish(self, batch: BatchResult) -> None:
         self.app.pop_screen()
         self.app.push_screen(ReportScreen(batch))
 
     def action_cancel(self) -> None:
-        if not self.cancel_event.is_set():
-            logger.info(
-                "User requested batch cancellation (%d job(s) queued).",
-                len(self.jobs),
-            )
-            self.cancel_event.set()
-            self.query_one("#cancel-button", Button).disabled = True
-            self.query_one("#metric-eta", Static).update(
-                "[yellow]Cancelling after current file…[/yellow]"
-            )
+        if self.cancel_event.is_set():
+            return
+
+        logger.info("User requested stop (%d job(s) queued).", len(self.jobs))
+        self._cancelling = True
+        self.cancel_event.set()
+        self.query_one("#cancel-button", Button).disabled = True
+        self.query_one("#metric-eta", Static).update(_note("Stopping\u2026", "yellow"))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel-button":
@@ -629,11 +650,11 @@ class ProcessingScreen(Screen):
 
 
 class ReportScreen(Screen):
-    """Screen 3: final summary and a per-file results table."""
+    """Screen 3: a friendly summary and a per-file results table."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit_app", "Quit"),
-        ("n", "new_batch", "New batch"),
+        ("n", "new_batch", "Shrink more"),
     ]
 
     def __init__(self, batch: BatchResult) -> None:
@@ -641,44 +662,55 @@ class ReportScreen(Screen):
         self.batch_result = batch
         self._results_by_row: dict[RowKey, CompressionResult] = {}
 
+    def _headline(self) -> str:
+        batch = self.batch_result
+
+        if batch.cancelled_count:
+            first = f"Stopped early \u2014 {batch.completed} of {batch.total} file(s) were finished."
+        elif batch.problems:
+            first = (
+                "Finished, with a few hiccups \u2014 details are in the table below."
+            )
+        else:
+            first = "All done! \U0001f389"
+
+        if batch.completed and batch.original_size:
+            second = (
+                f"Saved {format_mb(batch.saved_bytes)} ({batch.reduction_percent:.0f}%) "
+                f"in {format_duration(batch.elapsed_seconds)}."
+            )
+        else:
+            second = "No space was saved this time."
+
+        return f"{first}\n{second}"
+
     def compose(self) -> ComposeResult:
+        batch = self.batch_result
         yield Header(show_clock=False)
 
         with VerticalScroll(id="report-body"):
-            yield Static("PDFXZ REPORT", id="report-title")
+            yield Static("Your results", id="report-title")
+            yield Static(self._headline(), id="report-headline")
 
             with Horizontal(id="summary-cards"):
-                with Vertical(classes="stat-card"):
-                    yield Static(str(self.batch_result.total), classes="stat-value")
-                    yield Static("Total Files", classes="stat-label")
-
-                with Vertical(classes="stat-card"):
-                    yield Static(
-                        str(self.batch_result.completed),
-                        classes="stat-value success",
-                    )
-                    yield Static("Completed", classes="stat-label")
-
-                with Vertical(classes="stat-card"):
-                    yield Static(
-                        str(self.batch_result.failed + self.batch_result.skipped),
-                        classes="stat-value error",
-                    )
-                    yield Static("Failed/Skipped", classes="stat-label")
-
-                with Vertical(classes="stat-card"):
-                    yield Static(
-                        format_mb(self.batch_result.saved_bytes),
-                        classes="stat-value accent",
-                    )
-                    yield Static("Space Saved", classes="stat-label")
+                for value, label, css in (
+                    (str(batch.total), "Files", ""),
+                    (str(batch.completed), "Finished", " success"),
+                    (str(batch.problems), "Problems", " error"),
+                    (format_mb(batch.saved_bytes), "Space saved", " accent"),
+                ):
+                    with Vertical(classes="stat-card"):
+                        yield Static(value, classes=f"stat-value{css}")
+                        yield Static(label, classes="stat-label")
 
             yield DataTable(id="report-table")
-            yield Static("Select a row to view details", id="detail-preview")
+            yield Static("Highlight a row to see the details.", id="detail-preview")
 
             with Horizontal(id="report-actions"):
-                yield Button("New batch", id="new-batch-button", variant="primary")
-                yield Button("Quit", id="quit-button", variant="error")
+                yield Button(
+                    "Shrink more PDFs (N)", id="new-batch-button", variant="primary"
+                )
+                yield Button("Quit (Q)", id="quit-button", variant="error")
 
         yield Footer()
 
@@ -694,65 +726,47 @@ class ReportScreen(Screen):
 
         for result in self.batch_result.results:
             if result.status == CompressionStatus.SUCCESS:
-                status_str = "[green bold]OK[/]"
-            elif result.status == CompressionStatus.UNCHANGED:
-                status_str = "[cyan]Unchanged[/]"
+                saved = f"{result.reduction_percent:.0f}%"
             elif result.status == CompressionStatus.LARGER:
-                status_str = "[magenta]Larger[/]"
-            elif result.status == CompressionStatus.SKIPPED:
-                status_str = "[yellow]SKIPPED[/]"
-            elif result.status == CompressionStatus.CANCELLED:
-                status_str = "[dim]CANCELLED[/]"
+                saved = f"+{-result.reduction_percent:.0f}% bigger"
+            elif result.status == CompressionStatus.UNCHANGED:
+                saved = "0%"
             else:
-                status_str = "[red bold]FAILED[/]"
-
-            if result.status.is_completed:
-                saved_str = f"{result.reduction_percent:.0f}%"
-            elif result.status == CompressionStatus.SKIPPED:
-                saved_str = "invalid"
-            elif result.status == CompressionStatus.CANCELLED:
-                saved_str = "--"
-            else:
-                saved_str = "error"
+                saved = "--"
 
             row_key = table.add_row(
                 truncate_filename(result.input_path.name, _FILENAME_COLUMN_WIDTH),
-                Text.from_markup(status_str),
+                Text(status_label(result.status), style=status_style(result.status)),
                 format_mb(result.original_size)
                 if result.original_size is not None
                 else "--",
                 format_mb(result.compressed_size)
                 if result.compressed_size is not None
                 else "--",
-                saved_str,
+                saved,
             )
             self._results_by_row[row_key] = result
 
         if self.batch_result.results:
             table.move_cursor(row=0)
-            self._show_full_path(self.batch_result.results[0])
+            self._show_details(self.batch_result.results[0])
 
-    def on_data_table_row_highlighted(
-        self,
-        event: DataTable.RowHighlighted,
-    ) -> None:
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         result = self._results_by_row.get(event.row_key)
         if result is not None:
-            self._show_full_path(result)
+            self._show_details(result)
 
-    def _show_full_path(self, result: CompressionResult) -> None:
-        preview = self.query_one("#detail-preview", Static)
-        out_path = str(result.output_path) if result.output_path else "N/A"
-
-        lines = [
-            f"[b]Source:[/] {result.input_path}",
-            f"[b]Output:[/] {out_path}",
-        ]
+    def _show_details(self, result: CompressionResult) -> None:
+        text = Text()
+        text.append("Original: ", style="bold")
+        text.append(f"{result.input_path}\n")
+        text.append("Saved as: ", style="bold")
+        text.append(f"{result.output_path or 'nothing was saved'}")
 
         if not result.status.is_completed and result.error:
-            lines.append(f"[red]Error: {result.error}[/]")
+            text.append(f"\n{result.error}", style="red")
 
-        preview.update("\n".join(lines))
+        self.query_one("#detail-preview", Static).update(text)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "quit-button":
@@ -772,19 +786,21 @@ class PDFXZApp(App):
 
     CSS_PATH = "app.tcss"
     TITLE = "pdfxz"
+    SUB_TITLE = "make PDFs smaller"
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("ctrl+t", "next_theme", "Next theme"),
+    ]
 
     _theme_persistence_ready: bool = False
 
     def on_mount(self) -> None:
-        saved_theme = load_theme()
+        for theme in PDFXZ_THEMES:
+            self.register_theme(theme)
 
-        if saved_theme:
-            try:
-                available_themes = getattr(self, "available_themes", None)
-                if available_themes is None or saved_theme in available_themes:
-                    self.theme = saved_theme
-            except Exception:  # noqa: BLE001
-                logger.warning("Saved theme '%s' could not be applied.", saved_theme)
+        saved_theme = load_theme()
+        wanted = saved_theme if saved_theme in self.available_themes else DEFAULT_THEME
+        self.theme = wanted
 
         self._theme_persistence_ready = True
         self.push_screen(ConfigScreen())
@@ -797,12 +813,19 @@ class PDFXZApp(App):
         if isinstance(theme_name, str) and theme_name:
             save_theme(theme_name)
 
-    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
-        for command in super().get_system_commands(screen):
-            if command.title == "Screenshot":
-                continue
-            yield command
+    def theme_names(self) -> list[str]:
+        """Theme names in cycling order: pdfxz's own first, then Textual's."""
+        own = [theme.name for theme in PDFXZ_THEMES]
+        others = sorted(
+            name
+            for name in self.available_themes
+            if name not in own and name not in _HIDDEN_THEMES
+        )
+        return own + others
 
-
-def run() -> None:
-    PDFXZApp().run()
+    def action_next_theme(self) -> None:
+        names = self.theme_names()
+        current = self.theme if self.theme in names else names[0]
+        new_name = names[(names.index(current) + 1) % len(names)]
+        self.theme = new_name
+        self.notify(f"Theme: {new_name}", timeout=2)

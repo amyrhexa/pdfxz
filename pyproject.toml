@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pdfxz"
-version = "1.0.0"
-description = "A terminal UI and CLI for compressing PDF files with Ghostscript."
+dynamic = ["version"]
+description = "A friendly terminal UI and CLI for shrinking PDF files with Ghostscript."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
@@ -17,30 +17,36 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Environment :: Console",
-    "Environment :: Console :: Curses",
     "Intended Audience :: End Users/Desktop",
     "Topic :: Utilities",
     "Topic :: Multimedia :: Graphics :: Graphics Conversion",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
-dependencies = ["textual>=0.58.0"]
-
-[project.optional-dependencies]
-dev = ["pytest>=7.4", "pytest-asyncio>=0.23", "pytest-cov>=4.1"]
-
-[project.scripts]
-pdfxz = "pdfxz.cli:main"
+dependencies = [
+    "rich>=13.3.3",
+    "textual>=8.2.8",
+]
 
 [project.urls]
 Homepage = "https://github.com/amyrhexa/pdfxz"
 Issues = "https://github.com/amyrhexa/pdfxz/issues"
 
+[project.scripts]
+pdfxz = "pdfxz.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=4.1",
+]
+
+[tool.hatch.version]
+path = "src/pdfxz/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pdfxz"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"src/pdfxz/app.tcss" = "pdfxz/app.tcss"
 
 [tool.hatch.build.targets.sdist]
 include = ["src/pdfxz", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
@@ -48,3 +54,4 @@ include = ["src/pdfxz", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

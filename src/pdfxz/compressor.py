@@ -1,19 +1,25 @@
 """Ghostscript-backed PDF compression engine.
 
-`PDFCompressor` is the only module in pdfxz that knows Ghostscript exists.
-It has no knowledge of the TUI or CLI. Given an input path, an output path,
-and a profile, it returns a structured `CompressionResult` - never raises
-for ordinary failure modes (missing Ghostscript, bad exit code, collisions),
-only for programmer errors.
+`PDFCompressor` is the only module that knows Ghostscript exists. Given an
+input path, an output path and a profile it returns a structured
+`CompressionResult`; it never raises for ordinary failures.
+
+Safety model: Ghostscript writes to a hidden temporary file next to the
+final output. Only after the result is validated is it moved into place, so
+a crash, cancellation or timeout can never leave a half-written output and
+can never destroy a pre-existing output file.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import subprocess
 import threading
 import time
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -24,11 +30,16 @@ from .utils import ensure_parent_dir, is_same_path, locate_ghostscript
 
 logger = logging.getLogger("pdfxz.compressor")
 
-DEFAULT_GS_TIMEOUT = 600.0
+# Per-file safety net (30 minutes). Pass ``timeout=0`` to disable it.
+DEFAULT_GS_TIMEOUT = 1800.0
 
-# Sentinel distinguishing "not yet resolved" from a resolved-but-absent
-# Ghostscript path.
 _UNRESOLVED_GS_PATH = object()
+
+GS_MISSING_MESSAGE = (
+    "Ghostscript is not installed (or is not on your PATH).\n"
+    "Install Ghostscript and make sure 'gs' (or 'gswin64c' on Windows) works "
+    "in a terminal."
+)
 
 
 class GhostscriptNotFoundError(RuntimeError):
@@ -36,14 +47,10 @@ class GhostscriptNotFoundError(RuntimeError):
 
 
 def _terminate_and_reap(process: subprocess.Popen) -> None:
-    """Terminate/kill a Ghostscript subprocess and reap it.
+    """Terminate (then kill) a Ghostscript subprocess and reap it.
 
-    Two-stage shutdown pattern:
-    1. SIGTERM (POSIX) or TerminateProcess (Windows) allows cooperative exit.
-    2. A 3-second communicate() deadline waits for process shutdown while draining
-       stdout/stderr pipes, preventing OS pipe buffer deadlocks.
-    3. Escalates to SIGKILL if Ghostscript does not respond within 3 seconds.
-    4. A final communicate(timeout=3) guarantees PID reaping to prevent zombie processes.
+    SIGTERM first for a clean exit, draining the pipes while waiting so the
+    child can't block on a full pipe buffer; escalate to SIGKILL after 3 s.
     """
     with contextlib.suppress(OSError):
         process.terminate()
@@ -54,22 +61,49 @@ def _terminate_and_reap(process: subprocess.Popen) -> None:
         with contextlib.suppress(OSError):
             process.kill()
 
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             process.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            pass
 
 
-def _cleanup_partial(output_path: Path) -> None:
-    """Remove a partially-written output file after failure/cancellation.
-
-    Never touches the input file.
-    """
+def _remove_quietly(path: Path) -> None:
+    """Remove a temporary file; never touches anything but the given path."""
     try:
-        if output_path.exists():
-            output_path.unlink()
+        path.unlink()
+    except FileNotFoundError:
+        pass
     except OSError:
-        logger.warning("Failed to remove partial output file: %s", output_path)
+        logger.warning("Failed to remove temporary file: %s", path)
+
+
+def _escape_percent(path: Path) -> str:
+    """Escape ``%`` so Ghostscript doesn't read it as a page-number format."""
+    return str(path).replace("%", "%%")
+
+
+def _friendly_error(raw: str, returncode: int | None) -> str:
+    """Turn Ghostscript's raw output into a short, readable message."""
+    text = raw.strip()
+    lowered = text.lower()
+
+    if "password" in lowered or "encrypted" in lowered:
+        return "This PDF is password-protected, so it can't be compressed."
+
+    if not text:
+        return f"Ghostscript stopped unexpectedly (exit code {returncode})."
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    summary = " ".join(lines[:3])
+    return summary if len(summary) <= 400 else summary[:397] + "..."
+
+
+@dataclass(slots=True)
+class _GsOutcome:
+    cancelled: bool
+    timed_out: bool
+    returncode: int | None
+    stdout: str
+    stderr: str
+    elapsed: float
 
 
 class PDFCompressor:
@@ -99,174 +133,53 @@ class PDFCompressor:
     ) -> list[str]:
         """Build the Ghostscript argument list.
 
-        - Uses argument lists, never shell=True.
-        - Forces -dSAFER for safer processing of potentially untrusted PDFs.
-        - Uses absolute paths to avoid ambiguity and leading-dash issues.
+        Uses an argument list (never a shell), ``-dSAFER``, and absolute
+        paths (so nothing can be mistaken for an option). ``%`` in the output
+        path is escaped as ``%%``.
         """
         gs_path = self.gs_path
         if gs_path is None:
-            raise GhostscriptNotFoundError(
-                "Ghostscript is not installed.\n"
-                "Install Ghostscript and ensure 'gs' (or 'gswin64c' on Windows) "
-                "is available on PATH."
-            )
+            raise GhostscriptNotFoundError(GS_MISSING_MESSAGE)
 
         command = [gs_path, "-dSAFER"]
         command.extend(profile.gs_args())
-        command.append(f"-sOutputFile={output_path.absolute()}")
+        command.append(f"-sOutputFile={_escape_percent(output_path.absolute())}")
         command.append(str(input_path.absolute()))
 
         return command
 
-    def compress(
+    def _run(
         self,
-        input_path: Path,
-        output_path: Path,
-        profile: CompressionProfile,
-        *,
-        overwrite: bool = False,
-        create_parents: bool = False,
-        cancel_event: threading.Event | None = None,
-        timeout: float | None = None,
-    ) -> CompressionResult:
-        """Compress a single file, returning a structured result.
-
-        Safety guarantees:
-
-        - refuses to run if input and output resolve to the same file
-        - refuses to overwrite an existing output unless `overwrite=True`
-        - deletes any partial output file on failure, cancellation, or timeout
-        - never modifies or deletes the input file
-        - validates output PDF signature before reporting success
-        """
-        input_path = Path(input_path)
-        output_path = Path(output_path)
-
-        if is_same_path(input_path, output_path):
-            logger.error(
-                "Refusing to compress: output path equals input path (%s)",
-                input_path,
-            )
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                error="Output path is the same as the input path.",
-            )
-
-        if output_path.exists() and not overwrite:
-            logger.warning(
-                "Refusing to overwrite existing output without --overwrite: %s",
-                output_path,
-            )
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                error=(
-                    f"Output file already exists: {output_path} "
-                    "(use --overwrite to replace it)."
-                ),
-            )
-
-        try:
-            ensure_parent_dir(output_path, create_parents)
-        except OSError as exc:
-            logger.error(
-                "Could not prepare output directory for '%s': %s",
-                output_path,
-                exc,
-            )
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                error=str(exc),
-            )
-
-        try:
-            original_size = input_path.stat().st_size
-        except OSError as exc:
-            logger.error("Failed to read file size for '%s': %s", input_path, exc)
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                error=f"Failed to read file size for '{input_path}': {exc}",
-            )
-
-        try:
-            command = self.build_command(input_path, output_path, profile)
-        except GhostscriptNotFoundError as exc:
-            logger.error("Ghostscript not found; cannot compress '%s'", input_path)
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                original_size=original_size,
-                error=str(exc),
-            )
-
-        logger.debug("Running: %s", " ".join(command))
-        logger.info(
-            "Compressing '%s' -> '%s' (profile: %s)",
-            input_path,
-            output_path,
-            profile.key,
+        command: list[str],
+        cancel_event: threading.Event | None,
+        timeout: float | None,
+    ) -> _GsOutcome:
+        """Run Ghostscript, polling for cancellation and timeout."""
+        start = time.perf_counter()
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
 
-        effective_timeout = DEFAULT_GS_TIMEOUT if timeout is None else float(timeout)
-        if effective_timeout <= 0:
-            effective_timeout = None
-
-        start = time.perf_counter()
-
-        try:
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-        except OSError as exc:
-            logger.error(
-                "Failed to launch Ghostscript for '%s': %s",
-                input_path,
-                exc,
-            )
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                original_size=original_size,
-                error=f"Failed to launch Ghostscript: {exc}",
-            )
+        cancelled = False
+        timed_out = False
+        stdout_text = ""
+        stderr_text = ""
 
         try:
-            cancelled = False
-            timed_out = False
-            stdout_text = ""
-            stderr_text = ""
-
             if cancel_event is None:
                 try:
-                    stdout_text, stderr_text = process.communicate(
-                        timeout=effective_timeout
-                    )
+                    stdout_text, stderr_text = process.communicate(timeout=timeout)
                 except subprocess.TimeoutExpired:
                     timed_out = True
                     _terminate_and_reap(process)
-            # Subprocess polling rationale:
-            # Python's subprocess.Popen does not provide a cross-platform API to wait
-            # simultaneously on a child process and a threading.Event. Polling with
-            # communicate(timeout=0.2) delegates to kernel-level waits (select/WaitForSingleObject),
-            # consuming virtually zero CPU while keeping cancellation latency under 200ms.
-            # Avoid replacing this with background watcher threads or async subprocessing,
-            # which introduce race conditions during pipe teardown across platforms.
             else:
-                deadline = (
-                    start + effective_timeout if effective_timeout is not None else None
-                )
+                # Popen can't wait on a process and a threading.Event at the
+                # same time, so poll communicate() in 0.2 s slices: this costs
+                # almost no CPU and keeps cancellation latency under ~200 ms.
+                deadline = start + timeout if timeout is not None else None
 
                 while True:
                     try:
@@ -282,119 +195,198 @@ class PDFCompressor:
                             timed_out = True
                             _terminate_and_reap(process)
                             break
-
         except BaseException:
-            # Deliberate cleanup-only handler: cancellation, timeout, KeyboardInterrupt,
-            # or unexpected failure must never leave a subprocess or partial output behind.
+            # Interrupts and unexpected errors must never leave a child behind.
             _terminate_and_reap(process)
-            _cleanup_partial(output_path)
             raise
 
-        elapsed = time.perf_counter() - start
+        return _GsOutcome(
+            cancelled=cancelled,
+            timed_out=timed_out,
+            returncode=process.returncode,
+            stdout=stdout_text or "",
+            stderr=stderr_text or "",
+            elapsed=time.perf_counter() - start,
+        )
 
-        if timed_out:
-            _cleanup_partial(output_path)
+    @staticmethod
+    def _commit(temp_path: Path, output_path: Path, overwrite: bool) -> None:
+        """Move the finished temp file into place.
 
-            timeout_message = (
-                "Ghostscript timed out."
-                if effective_timeout is None
-                else f"Ghostscript timed out after {effective_timeout:.0f}s."
-            )
-            logger.error("Ghostscript timed out for '%s'", input_path)
-
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                original_size=original_size,
-                elapsed_seconds=elapsed,
-                error=timeout_message,
-            )
-
-        if cancelled:
-            _cleanup_partial(output_path)
-            logger.info("Compression cancelled by user: %s", input_path)
-
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.CANCELLED,
-                original_size=original_size,
-                elapsed_seconds=elapsed,
-                error="Cancelled by user.",
-            )
-
-        if process.returncode is None or process.returncode != 0:
-            _cleanup_partial(output_path)
-
-            message = (stderr_text or stdout_text or "").strip() or (
-                f"Ghostscript exited with code {process.returncode}."
-            )
-            logger.error(
-                "Ghostscript failed for '%s' (exit code %s): %s",
-                input_path,
-                process.returncode,
-                message,
-            )
-
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                original_size=original_size,
-                elapsed_seconds=elapsed,
-                error=message,
-            )
-
-        if not output_path.exists():
-            logger.error(
-                "Ghostscript reported success but produced no output file: %s",
-                output_path,
-            )
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                original_size=original_size,
-                elapsed_seconds=elapsed,
-                error="Ghostscript reported success but produced no output file.",
-            )
-
-        output_validation = validate_pdf(output_path)
-        if not output_validation.ok:
-            _cleanup_partial(output_path)
-
-            error = (
-                output_validation.reason
-                or "Ghostscript produced an invalid output PDF."
-            )
-            logger.error("Invalid output PDF for '%s': %s", input_path, error)
-
-            return CompressionResult(
-                input_path=input_path,
-                output_path=None,
-                status=CompressionStatus.FAILED,
-                original_size=original_size,
-                elapsed_seconds=elapsed,
-                error=error,
-            )
+        Without ``overwrite`` the move never replaces an existing file, even
+        if one appeared after the earlier existence check (FileExistsError).
+        """
+        if overwrite:
+            os.replace(temp_path, output_path)
+            return
 
         try:
-            compressed_size = output_path.stat().st_size
-        except OSError as exc:
-            logger.error(
-                "Failed to read output file size for '%s': %s",
-                output_path,
-                exc,
-            )
+            os.link(temp_path, output_path)
+        except FileExistsError:
+            raise
+        except OSError:
+            # Hard links unavailable (some file systems): best-effort fallback.
+            if output_path.exists():
+                raise FileExistsError(str(output_path)) from None
+            os.replace(temp_path, output_path)
+            return
+
+        _remove_quietly(temp_path)
+
+    def compress(
+        self,
+        input_path: Path,
+        output_path: Path,
+        profile: CompressionProfile,
+        *,
+        overwrite: bool = False,
+        create_parents: bool = False,
+        cancel_event: threading.Event | None = None,
+        timeout: float | None = None,
+    ) -> CompressionResult:
+        """Compress a single file, returning a structured result.
+
+        Guarantees:
+
+        - refuses to run if input and output are the same file
+        - refuses to overwrite an existing output unless ``overwrite=True``
+        - writes to a temp file and only then moves it into place, so a
+          failure, cancel or timeout never leaves a partial output and never
+          deletes an existing one
+        - never modifies or deletes the input file
+        - validates the output PDF header before reporting success
+        """
+        input_path = Path(input_path)
+        output_path = Path(output_path)
+
+        def failed(message: str, **extra: object) -> CompressionResult:
+            logger.error("%s: %s", input_path, message)
             return CompressionResult(
                 input_path=input_path,
                 output_path=None,
                 status=CompressionStatus.FAILED,
-                original_size=original_size,
-                elapsed_seconds=elapsed,
-                error=f"Failed to read output file size: {exc}",
+                error=message,
+                **extra,  # type: ignore[arg-type]
             )
+
+        if is_same_path(input_path, output_path):
+            return failed("The output path is the same as the input path.")
+
+        if output_path.exists() and not overwrite:
+            return failed(
+                f"The output file already exists: {output_path} "
+                "(use --overwrite to replace it)."
+            )
+
+        if self.gs_path is None:
+            return failed(GS_MISSING_MESSAGE)
+
+        try:
+            ensure_parent_dir(output_path, create_parents)
+        except OSError as exc:
+            return failed(str(exc))
+
+        try:
+            original_size = input_path.stat().st_size
+        except OSError as exc:
+            return failed(f"Could not read '{input_path.name}': {exc}")
+
+        temp_path = output_path.absolute().parent / f".pdfxz-{uuid.uuid4().hex}.tmp"
+        command = self.build_command(input_path, temp_path, profile)
+
+        logger.debug("Running: %s", " ".join(command))
+        logger.info(
+            "Compressing '%s' -> '%s' (profile: %s)",
+            input_path,
+            output_path,
+            profile.key,
+        )
+
+        effective_timeout: float | None = (
+            DEFAULT_GS_TIMEOUT if timeout is None else float(timeout)
+        )
+        if effective_timeout is not None and effective_timeout <= 0:
+            effective_timeout = None
+
+        try:
+            try:
+                outcome = self._run(command, cancel_event, effective_timeout)
+            except OSError as exc:
+                return failed(
+                    f"Could not start Ghostscript: {exc}",
+                    original_size=original_size,
+                )
+
+            if outcome.timed_out:
+                seconds = cast("float", effective_timeout)
+                return failed(
+                    f"Ghostscript took longer than {seconds:.0f}s and was stopped.",
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+
+            if outcome.cancelled:
+                logger.info("Compression cancelled by user: %s", input_path)
+                return CompressionResult(
+                    input_path=input_path,
+                    output_path=None,
+                    status=CompressionStatus.CANCELLED,
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                    error="Stopped by you.",
+                )
+
+            if outcome.returncode != 0:
+                return failed(
+                    _friendly_error(
+                        outcome.stderr or outcome.stdout, outcome.returncode
+                    ),
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+
+            if not temp_path.exists():
+                return failed(
+                    "Ghostscript finished but produced no output file.",
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+
+            validation = validate_pdf(temp_path)
+            if not validation.ok:
+                return failed(
+                    validation.reason or "Ghostscript produced an invalid PDF.",
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+
+            try:
+                compressed_size = temp_path.stat().st_size
+            except OSError as exc:
+                return failed(
+                    f"Could not read the output size: {exc}",
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+
+            try:
+                self._commit(temp_path, output_path, overwrite)
+            except FileExistsError:
+                return failed(
+                    f"The output file already exists: {output_path} "
+                    "(use --overwrite to replace it).",
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+            except OSError as exc:
+                return failed(
+                    f"Could not save the result to '{output_path}': {exc}",
+                    original_size=original_size,
+                    elapsed_seconds=outcome.elapsed,
+                )
+        finally:
+            # No-op after a successful commit; removes the temp file otherwise.
+            _remove_quietly(temp_path)
 
         if compressed_size < original_size:
             status = CompressionStatus.SUCCESS
@@ -409,7 +401,7 @@ class PDFCompressor:
             original_size,
             compressed_size,
             status.value,
-            elapsed,
+            outcome.elapsed,
         )
 
         return CompressionResult(
@@ -418,5 +410,5 @@ class PDFCompressor:
             status=status,
             original_size=original_size,
             compressed_size=compressed_size,
-            elapsed_seconds=elapsed,
+            elapsed_seconds=outcome.elapsed,
         )
